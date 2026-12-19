@@ -61,8 +61,7 @@ export async function inspector(port: string | number, wake: () => Promise<unkno
   const pending = new Map<number, Pending>();
   socket.addEventListener("message", (event) => {
     const message = JSON.parse(String(event.data));
-    // An event of the inspector has no answer to wait for.
-    if (message.method) return;
+    // workerd can include the method in a reply. Only replies have a request ID.
     const waiter = pending.get(message.id);
     if (!waiter) return;
     pending.delete(message.id);

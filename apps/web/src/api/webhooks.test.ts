@@ -4687,14 +4687,28 @@ describe("pull request titles in processed webhooks", () => {
     expect(await storedPayload(webhook.deliveryId)).toBe(keptPayload);
   });
 
-  it("writes the same rows to settle a pull_request webhook", async () => {
+  it("settles a pull_request webhook with only the cost of one receipt update", async () => {
+    // Some versions of workerd skip the write of the unchanged title index
+    // entry. Measure one direct update that keeps the same index keys.
+    const reference = pullRequestWebhook();
+    await persistWebhook(database, reference);
+    const update = await database
+      .prepare(
+        "UPDATE github_webhook_delivery SET processed_at=1, payload_json=? WHERE delivery_id=?",
+      )
+      .bind(keptPayload, reference.deliveryId)
+      .run();
+    expect(update.meta.rows_written).toBeLessThanOrEqual(2);
+
     const scoped = await githubBindings(bindings, preRunFixture());
     const measured = measureD1(database);
     const webhook = pullRequestWebhook();
     await persistWebhook(measured.database, webhook);
     await processWebhook(apiContext({ ...scoped, database: measured.database }), webhook);
-    // The settlement rewrites the row that the receipt wrote. It adds no row.
-    expect(measured.totals().rows_written).toBe(6);
+    const writes = measured.costs.filter((cost) => cost.rows_written > 0);
+    expect(writes.map((cost) => cost.rows_written)).toEqual([4, update.meta.rows_written]);
+    expect(await processed(webhook.deliveryId)).toBeTypeOf("number");
+    expect(await storedPayload(webhook.deliveryId)).toBe(keptPayload);
   });
 
   it("stores a receipt in one round trip and writes 4 rows", async () => {
