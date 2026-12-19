@@ -639,18 +639,23 @@ describe("schema check of Better Auth", () => {
   });
 
   it("passes on the numbered migrations when a test turns it on", async () => {
-    const { checkSchema } = await checkedAuth(database).$context;
+    const auth = checkedAuth(database);
+    await expect(auth.api.getSession({ headers: new Headers() })).resolves.toBeNull();
+    const { checkSchema } = await auth.$context;
     expect(checkSchema).toBeTypeOf("function");
     await expect(Promise.resolve(checkSchema?.())).resolves.toBeUndefined();
   });
 
   it("fails on a database that differs from the numbered migrations", async () => {
-    using errors = vi.spyOn(console, "error").mockImplementation(() => {});
     await applyTestMigrations(changedDatabase);
     await changedDatabase.prepare('ALTER TABLE "session" DROP COLUMN "userAgent"').run();
-    const { checkSchema } = await checkedAuth(changedDatabase).$context;
-    await expect(Promise.resolve(checkSchema?.())).rejects.toThrow(/userAgent/);
-    expect(errors).toHaveBeenCalled();
+    const auth = checkedAuth(changedDatabase);
+    // Since Better Auth 1.7.22, the first request reports the mismatch.
+    await expect(auth.api.getSession({ headers: new Headers() })).rejects.toThrow(
+      /session\.userAgent/,
+    );
+    const { checkSchema } = await auth.$context;
+    await expect(Promise.resolve(checkSchema?.())).rejects.toThrow(/session\.userAgent/);
   });
 });
 
