@@ -1,0 +1,22 @@
+diff --git a/src/output.css b/src/output.css
+index b05952b107d3f287e92a8437b9b68a014a3856d6..608d167eb91a853e28c0df159a72716eda464014 100644
+--- a/src/output.css
++++ b/src/output.css
+@@ -192,7 +192,7 @@
+     --_ak-lprc-odd: 1;
+     --_ak-lpc-odd: var(--ak-layer);
+     --ak-layer-parent: var(--_ak-osp, var(--_ak-lpc-even));
+-    &:not(body):has(> [class*="ak-outset"]) {
++    &:not(body) {
+       --_ak-lppc-odd: var(--ak-layer-parent, canvas);
+       --_ak-osls: oklch(from var(--ak-layer-parent, canvas) var(--_ak-tfcl) 0 0);
+       --_ak-oslbd: oklch(from var(--ak-layer-parent, canvas) calc(0.5 + (var(--_ak-bdh) * -0.5) + (var(--_ak-bdl) * -0.25) + (var(--_ak-bll) * 0.25) + (var(--_ak-blh) * 0.5)) 0 0);
+@@ -206,7 +206,7 @@
+     --_ak-lprc-even: 1;
+     --_ak-lpc-even: var(--ak-layer);
+     --ak-layer-parent: var(--_ak-osp, var(--_ak-lpc-odd));
+-    &:not(body):has(> [class*="ak-outset"]) {
++    &:not(body) {
+       --_ak-lppc-even: var(--ak-layer-parent, canvas);
+       --_ak-osls: oklch(from var(--ak-layer-parent, canvas) var(--_ak-tfcl) 0 0);
+       --_ak-oslbd: oklch(from var(--ak-layer-parent, canvas) calc(0.5 + (var(--_ak-bdh) * -0.5) + (var(--_ak-bdl) * -0.25) + (var(--_ak-bll) * 0.25) + (var(--_ak-blh) * 0.5)) 0 0);
