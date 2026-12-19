@@ -44,8 +44,8 @@ export interface SessionVariant extends ReviewVariant {
   /** The position in the screenshot, from 0. */
   index: number;
   /**
-   * The short label: only the axes that differ inside the screenshot, for
-   * example `Chromium · Dark`. `label` is the long text.
+   * The short label includes the browser and the axes that differ inside
+   * the screenshot, for example `Chromium · Dark`. `label` is the long text.
    */
   name: string;
   axes: VariantAxes;
