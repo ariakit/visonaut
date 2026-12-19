@@ -21,4 +21,7 @@ minimumReleaseAgeExclude:
   - "@cloudflare/workers-types@5.20260922.1"
 
 patchedDependencies:
+  # Avoid restyling the review page on each key. Remove this patch when
+  # style-recalc.browser.test.ts passes with an unpatched release.
+  "@ariakit/tailwind@0.2.11": patches/@ariakit__tailwind@0.2.11.patch
   "@changesets/apply-release-plan@8.1.1": patches/@changesets__apply-release-plan@8.1.1.patch
