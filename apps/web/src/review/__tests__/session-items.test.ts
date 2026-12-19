@@ -32,7 +32,7 @@ function item(key: string, variants: ReviewVariant[], name = key): ReviewItem {
   return { key, name, variants };
 }
 
-test("a variant is named by the axes that differ in its screenshot", () => {
+test("a variant is named by its browser and the axes that differ in its screenshot", () => {
   const screenshot = getSessionItem(
     item("ariakit-ui-button/page/segmented-control", [
       variant("react-app-desktop-light-light-no-preference-none", {
@@ -82,7 +82,10 @@ test("an axis value that is a property name of each object is a word of its own"
       }),
     ]),
   );
-  expect(screenshot.variants.map((entry) => entry.name)).toEqual(["Constructor", "ToString"]);
+  expect(screenshot.variants.map((entry) => entry.name)).toEqual([
+    "Chromium · Constructor",
+    "Chromium · ToString",
+  ]);
 });
 
 test("a screenshot opens on its first variant to review, else its first change", () => {

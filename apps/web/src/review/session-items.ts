@@ -1,7 +1,7 @@
 // The screenshots and the variants of the run model in the shape that the
 // kit parts read (`components/kit/session.ts`). The rules come from the lab
-// fixtures: the axes from the label parts and the key, the short name from
-// the axes that differ inside a screenshot, and the status of each part.
+// fixtures: the axes from the label parts and the key, the short name of
+// each variant, and the status of each part.
 
 import type { SessionItem, SessionVariant, VariantAxes } from "../components/kit/session.ts";
 import type { VariantAxisName } from "../components/kit/session.ts";
@@ -69,10 +69,8 @@ function getItemStatus(variants: readonly SessionVariant[]): ReviewStatus {
 }
 
 /**
- * The short name of each variant: only the axes that differ inside its
- * screenshot, for example `Chromium · Dark`. Two variants with the same axes
- * differ in a part of the key that the axes do not explain, so each variant
- * then has its key as name.
+ * The first response can have only the changes of one browser. Keep the
+ * browser in the name even before the other variants load.
  */
 function getShortNames(variants: ReadonlyArray<{ key: string; axes: VariantAxes }>) {
   // The style follows the color scheme for almost every screenshot. Then it
@@ -80,22 +78,22 @@ function getShortNames(variants: ReadonlyArray<{ key: string; axes: VariantAxes 
   const styleFollowsScheme = variants.every(
     (variant) => variant.axes.style === variant.axes.colorScheme,
   );
-  const varying: VariantAxisName[] = [];
+  const axes: VariantAxisName[] = ["browser"];
   for (const axis of variantAxisOrder) {
+    if (axis === "browser") continue;
     if (axis === "style" && styleFollowsScheme) continue;
     const values = new Set(variants.map((variant) => variant.axes[axis]));
     values.delete(undefined);
     if (values.size > 1) {
-      varying.push(axis);
+      axes.push(axis);
     }
   }
-  const words = variants.map((variant) => getVariantWords(variant, varying).join(" · "));
-  const collision = new Set(words).size < words.length;
-  return variants.map((variant, index) => {
-    if (collision) return variant.key;
-    // A screenshot with one variant has no axis that differs.
-    return words[index] || getVariantWords(variant, ["browser"]).join(" · ");
-  });
+  const names = variants.map((variant) => getVariantWords(variant, axes).join(" · "));
+  // The key can distinguish variants that the axes cannot.
+  if (new Set(names).size < names.length) {
+    return variants.map((variant) => variant.key);
+  }
+  return names;
 }
 
 function toSessionItem(item: ReviewItem): SessionItem {

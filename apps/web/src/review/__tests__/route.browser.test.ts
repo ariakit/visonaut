@@ -1320,6 +1320,33 @@ async function chooseStatus(page: Page, entry: string) {
   await page.getByRole("option", { name: new RegExp(`^${entry}`) }).click();
 }
 
+test("the variant control names the browser before unchanged variants load", async ({ page }) => {
+  const model = fixtureModel();
+  const menu = model.items[1];
+  if (!menu) {
+    throw new Error("Missing menu screenshot.");
+  }
+  for (const [index, variant] of menu.variants.entries()) {
+    const scheme = index === 0 ? "light" : "dark";
+    variant.label = `webkit · ${scheme} · ${variant.key}`;
+    variant.labelParts = [
+      { kind: "browser", value: "webkit" },
+      { kind: "colorScheme", value: scheme },
+      { kind: "key", value: variant.key },
+    ];
+  }
+  model.unchanged = { count: 1, pages: 1 };
+  await page.route("**/api/runs/run-42", (route) =>
+    route.fulfill({ json: compactReviewModel(model) }),
+  );
+  await page.goto(runUrl("/runs/run-42?item=menu%2Fopen"));
+  const selected = page.getByRole("combobox", { name: /^Variant: / });
+  await expect(selected).toHaveAccessibleName(/1 of 2$/);
+  await expect(selected.getByText("WebKit · Light", { exact: true })).toBeVisible();
+  await openPopover(selected);
+  await expect(page.getByRole("option", { name: /^WebKit, Dark\./ })).toBeVisible();
+});
+
 test("the changed screenshots show first, and the status Unchanged loads each page", async ({
   page,
 }) => {
