@@ -136,6 +136,10 @@ The service receives the events of the GitHub App at `/v1/webhooks`. In each pas
 
 The production Worker `visonaut` has five secrets. `secrets.required` in the production part of the [Wrangler configuration](../../wrangler.jsonc) lists them. Each secret has one accepted value: the service does not accept an old value and a new value at the same time. The preview Worker needs none of these secrets. The Deploy workflow does not read or write them.
 
+The originals are in the 1Password Environment `Visonaut Worker Production`. Cloudflare does not show a value again. So in each rotation, also save the new value in 1Password, before you delete an old value or a key file. The first values came from the earlier secret store on 2026-12-20, and nobody could compare them with the values of the Worker. Do not use them to replace a value that works.
+
+Keep this Environment separate from `Visonaut Production`, because the copy command of the [deployment secrets](../../../../.github/workflows/README.md#deployment-secrets) sends each secret of that one to GitHub.
+
 Verify the exact Cloudflare account first. Then use these commands from the root of the repository:
 
 ```sh
