@@ -106,7 +106,9 @@ test("the read of the version fails for a failed status and for an answer that i
 
 test("the production deploy tags the version with the commit and reads it back as the last step", () => {
   const upload =
-    '        run: pnpm exec wrangler deploy --config apps/web/dist/server/wrangler.json --tag "$GITHUB_SHA"\n';
+    '        run: pnpm exec wrangler deploy --config apps/web/dist/server/wrangler.json --tag "$GITHUB_SHA"\n' +
+    "        env:\n" +
+    "          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}\n";
   assert.ok(deploy.includes(upload));
   const readback =
     "      - name: Read the deployed version back from production\n" +

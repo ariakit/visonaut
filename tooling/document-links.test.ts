@@ -29,6 +29,8 @@ const removedTargets = [
   "docs/history/simplification-implementation.md -> .github/workflows/scripts/deploy-infrastructure.mjs",
   "docs/history/simplification-implementation.md -> .github/workflows/scripts/deploy-infrastructure.test.mjs",
   "docs/history/simplification-implementation.md -> .github/workflows/scripts/deploy-infrastructure.test.mjs",
+  "docs/history/simplification-implementation.md -> .github/workflows/scripts/deploy-scope.mjs",
+  "docs/history/simplification-implementation.md -> .github/workflows/scripts/deploy-scope.test.mjs",
   "docs/history/simplification-implementation.md -> apps/compare/test/container-probe.test.ts",
   "docs/history/simplification-implementation.md -> apps/compare/test/process.test.ts",
   "docs/history/simplification-implementation.md -> apps/compare/wrangler.jsonc",
