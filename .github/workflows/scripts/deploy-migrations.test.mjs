@@ -20,9 +20,11 @@ test("keeps normal and selected schema migrations after retiring one-time conver
   );
   assert.match(workflow, /pnpm exec wrangler d1 migrations apply DB --remote --env production/);
   assert.match(migration, /inputs\.action == 'migrate'/);
-  assert.match(migration, /secret-name: CLOUDFLARE_MIGRATIONS_API_TOKEN/);
   assert.match(migration, /run: node \.github\/workflows\/scripts\/deploy-credentials\.mjs/);
-  assert.match(migration, /CLOUDFLARE_API_TOKEN: \$\{\{ env\.CLOUDFLARE_MIGRATIONS_API_TOKEN \}\}/);
+  assert.match(
+    migration,
+    /CLOUDFLARE_API_TOKEN: \$\{\{ secrets\.CLOUDFLARE_MIGRATIONS_API_TOKEN \}\}/,
+  );
   assert.match(
     migration,
     /migration_command=\(pnpm exec wrangler d1 migrations apply DB --remote\s+--config apps\/web\/wrangler\.jsonc --env production\)/,
@@ -31,14 +33,14 @@ test("keeps normal and selected schema migrations after retiring one-time conver
   assert.match(migration, /No automatic retry/);
 });
 
-test("requires the exact migration target and both fence acknowledgments before loading credentials", () => {
+test("requires the exact migration target and both fence acknowledgments before using credentials", () => {
   const checkStart = migration.indexOf(
     "      - name: Check the exact target and fence acknowledgments",
   );
   const checkEnd = migration.indexOf("      - name: Check the exact migration target", checkStart);
   const source = migration.slice(checkStart, checkEnd).match(/<<'JS'\n([\s\S]*?)\n          JS/);
   assert.ok(source);
-  assert.ok(checkEnd < migration.indexOf("      - name: Load only"));
+  assert.ok(checkEnd < migration.indexOf("${{ secrets."));
   const check = new Function("process", source[1]);
   const approved = {
     CLOUDFLARE_ACCOUNT_ID: "b04f3af3f0f10a6b9481bc23ba974eca",

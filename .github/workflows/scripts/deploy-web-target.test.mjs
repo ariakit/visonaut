@@ -17,7 +17,7 @@ import { experimental_patchConfig, unstable_readConfig } from "wrangler";
 
 const workflow = readFileSync(new URL("../deploy.yml", import.meta.url), "utf8");
 const match = workflow.match(
-  /- name: Check the exact web target before loading secrets[\s\S]*?<<'JS'\n([\s\S]*?)\n          JS/,
+  /- name: Check the exact web target before using secrets[\s\S]*?<<'JS'\n([\s\S]*?)\n          JS/,
 );
 assert.ok(match);
 const guard = compileFunction(

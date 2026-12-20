@@ -8,34 +8,39 @@ After the checks, or after the job `tested` when the checks do not run, a push r
 
 Browser serves the tracked Vite fixture source and does not need a preceding production build. Keep the Build job's full build and installed package smoke check, and the test-shard builds required by adapter and binary coverage. The [D04/D11 measurement record](../../docs/history/evidence/issue-204-ci/README.md) contains the dated setup evidence, prepared full-rerun trial, and remaining external holds. No before/after CI improvement is claimed.
 
-The web build selects its Cloudflare environment before deployment. Its generated production configuration must name `visonaut` and production. Runtime authentication and GitHub App secrets stay in Cloudflare. The runner loads only the two deployment keys. Deployment runs are serialized and cannot cancel an update. Worker rollback does not undo D1 migrations or resource changes. Manual `migrate` applies only production D1 migrations with independent credentials and fence acknowledgments. The temporary `inspect` and `convert` actions are removed; their [historical instructions](../../docs/history/operations/simplification-cutover.md#one-time-conversion-runner) remain available.
+The web build selects its Cloudflare environment before deployment. Its generated production configuration must name `visonaut` and production. Runtime authentication and GitHub App secrets stay in Cloudflare. The deploy jobs use only the two [deployment secrets](#deployment-secrets). Deployment runs are serialized and cannot cancel an update. Worker rollback does not undo D1 migrations or resource changes. Manual `migrate` applies only production D1 migrations with independent credentials and fence acknowledgments. The temporary `inspect` and `convert` actions are removed; their [historical instructions](../../docs/history/operations/simplification-cutover.md#one-time-conversion-runner) remain available.
 
-## Flat deployment credentials
+## Deployment secrets
 
-Deployment reads the dedicated Infisical project, environment `prod`, path `/`. Do not use the workspace's development project. Imports and recursive reads are disabled. The project supplies only `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_MIGRATIONS_API_TOKEN`, each requested by its explicit name. The scope guard pins the project, identity, and `prod` environment. Preserve the reviewed role, grants, and exact OIDC claims. Read key names rather than values when checking inventory.
+The originals are in the 1Password Environment `Visonaut Production`. The deploy jobs read copies from the GitHub environment `Production`:
 
-Use these GitHub variables:
+| Secret                            | Use                                      |
+| --------------------------------- | ---------------------------------------- |
+| `CLOUDFLARE_API_TOKEN`            | Wrangler deploy of the Worker            |
+| `CLOUDFLARE_MIGRATIONS_API_TOKEN` | Migrations of the production D1 database |
 
-| Variable                       | Meaning                      |
-| ------------------------------ | ---------------------------- |
-| `CLOUDFLARE_ACCOUNT_ID`        | Exact Visonaut account       |
-| `INFISICAL_PROJECT_ID`         | Dedicated deployment project |
-| `INFISICAL_ENVIRONMENT`        | `prod`                       |
-| `INFISICAL_DEPLOY_IDENTITY_ID` | Narrow deployment identity   |
+Only `main` can deploy to this environment, also for the manual preview, fence, and migration actions. It has no required reviewer, because each push to `main` deploys. Each step names the secrets that it needs:
 
-Bind EU Infisical OIDC to issuer `https://token.actions.githubusercontent.com`, audience `visonaut-deploy`, subject `repo:ariakit@40200111/visonaut@1380751023:ref:refs/heads/main`, and these exact claims:
-
-```json
-{
-  "repository_id": "1380751023",
-  "ref": "refs/heads/main",
-  "workflow_ref": "ariakit/visonaut/.github/workflows/deploy.yml@refs/heads/main"
-}
+```yaml
+env:
+  CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_MIGRATIONS_API_TOKEN }}
 ```
 
-The direct deploy job has no GitHub environment. Do not require `job_workflow_ref` for it. Keep independent deployment and D1 migration credentials. Standard Wrangler deploy also reconciles declared routes, queues, cron, and observability, so its credential needs the narrow additional permissions for those declared resources. Read back these resources after an isolated test deployment before production. Keep the migration credential limited to the production D1 database. R2 Worker bindings need no R2 access key.
+To change a token, change it in 1Password first, and then copy the 1Password Environment to GitHub:
 
-See [Infisical OIDC](https://github.com/Infisical/secrets-action), [GitHub identity claims](https://docs.github.com/en/actions/reference/security/oidc), and [Wrangler deployment](https://developers.cloudflare.com/workers/wrangler/commands/).
+```sh
+op environment secret list "Visonaut Production" --reveal --format=dotenv | gh secret set --repo ariakit/visonaut --env Production --env-file -
+```
+
+Check only the names after that:
+
+```sh
+gh secret list --repo ariakit/visonaut --env Production
+```
+
+Keep the two tokens independent: `deploy-credentials.mjs` stops a deploy or a migration when one is missing or both are equal. Standard Wrangler deploy also reconciles declared routes, queues, cron, and observability, so its token needs the narrow additional permissions for those declared resources. Read back these resources after an isolated test deployment before production. Keep the migration token limited to the production D1 database. R2 Worker bindings need no R2 access key. The repository variable `CLOUDFLARE_ACCOUNT_ID` names the exact Visonaut account.
+
+See [GitHub environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments), [1Password Environments](https://www.1password.dev/environments), and [Wrangler deployment](https://developers.cloudflare.com/workers/wrangler/commands/).
 
 ## One App receiver
 
