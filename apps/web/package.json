@@ -29,7 +29,7 @@
     "@visonaut/service": "workspace:*",
     "better-auth": "1.7.30",
     "clava": "0.7.5",
-    "lucide-react": "1.93.0",
+    "lucide-react": "1.96.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
