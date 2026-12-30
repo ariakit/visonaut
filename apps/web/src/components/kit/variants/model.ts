@@ -50,6 +50,7 @@ const countOrder: readonly StatusName[] = [
   "auto-approved",
   "added",
   "removed",
+  "changed",
   "unchanged",
 ];
 

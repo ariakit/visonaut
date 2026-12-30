@@ -9,8 +9,9 @@ export interface ReviewMetadata {
 }
 
 /**
- * A variant of an answer. It has no read-only reason: the header of a closed
- * run has the reason one time, and the reader gives it to each variant.
+ * A variant of an answer. It has no read-only reason and no mark of a deleted
+ * decision: the header of a closed run has them one time, and the reader gives
+ * them to each variant.
  */
 export interface CompactReviewVariant extends Omit<
   ReviewVariant,
@@ -20,6 +21,7 @@ export interface CompactReviewVariant extends Omit<
   | "diff"
   | "rejectDisabledReason"
   | "approveDisabledReason"
+  | "decisionDeleted"
 > {
   reference: number | null;
   candidate: number | null;
@@ -95,6 +97,7 @@ export function compactReviewItems(
         candidateProfile,
         rejectDisabledReason: _rejectDisabledReason,
         approveDisabledReason: _approveDisabledReason,
+        decisionDeleted: _decisionDeleted,
         ...fields
       } = variant;
       const shared = { cli, policy, threshold, referenceProfile, candidateProfile };

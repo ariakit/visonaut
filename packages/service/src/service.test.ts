@@ -1476,8 +1476,10 @@ describe("full run and immutable comparison state", () => {
     "migrates zero-pixel changes (finalized: %s) and preserves review history",
     async (finalized) => {
       using database = new TestDatabase("0028_pr_title_index");
-      // The service writes the closed reason, which this older schema lacks.
+      // The service writes the closed reason and reads the state of the review
+      // rows, which this older schema lacks.
       database.connection.exec("ALTER TABLE visonaut_runs ADD COLUMN closed_reason TEXT");
+      database.connection.exec("ALTER TABLE visonaut_runs ADD COLUMN review_rows_state TEXT");
       const service = new Service(database);
       await seed(service);
       for (const id of ["pending", "rejected", "closed", "pixels"]) {
@@ -1541,8 +1543,10 @@ describe("full run and immutable comparison state", () => {
     async (finalized) => {
       using database = new TestDatabase("0029_zero_pixel_reviews");
       // The service writes the closed reason and the review values of a status
-      // update, which this older schema lacks.
+      // update, and it reads the state of the review rows. This older schema
+      // lacks them.
       database.connection.exec("ALTER TABLE visonaut_runs ADD COLUMN closed_reason TEXT");
+      database.connection.exec("ALTER TABLE visonaut_runs ADD COLUMN review_rows_state TEXT");
       database.connection.exec(
         readFileSync(
           new URL("../../../apps/web/migrations/0036_status_review_counts.sql", import.meta.url),

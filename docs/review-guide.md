@@ -133,7 +133,7 @@ Use the button **Undo** of the bar, or `Cmd/Ctrl+Z` to undo the last eligible co
 
 Undo succeeds only while the affected decision and baseline revisions still match. It cannot replace another reviewer's later decision. If the newest command is stale, the page reports the conflict; an older independent command may still be eligible.
 
-Promoted history is read-only, including human and automatic approvals. A correction requires a new complete main capture. Closed history keeps the original decisions and available evidence; it cannot promise image replay after unpinned bytes expire.
+Promoted history is read-only, including human and automatic approvals. A correction requires a new complete main capture. Closed history keeps the available evidence, and the original decisions for about 30 days; it cannot promise image replay after unpinned bytes expire.
 
 ## Keyboard controls
 
@@ -163,6 +163,8 @@ Held keys do not repeat review commands. Text fields, editable content, menus, a
 ## Closed runs and export
 
 The review page has no control to compare a run again. Every closed run is read-only, including retained legacy detail. A new comparison requires a fresh complete capture through trusted local Submit. Local Submit runs cannot recreate omitted candidate bytes from stored representatives. Existing historical comparison links keep their original results or an explicit pending, failed, missing, or expired state. Outstanding historical work can still finish.
+
+About 30 days after a run closes, the service deletes the decision of each screenshot. The page still shows how many changes were approved, rejected, and not reviewed, and it lists each change with the words **Decision deleted**. A decision that a newer run still needs stays longer.
 
 New product exports are retired, and the **Export run** control is removed. The final retirement release removes export endpoints and links, including existing links whose promised expiry has not passed. Requests then return `404 not_found`; a download lease does not preserve endpoint availability. Retained export pages and pins remain subject to ordinary expiry and cleanup. Review retained evidence in run history, or capture a new complete run for new evidence. Product exports cannot be recreated.
 

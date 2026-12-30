@@ -608,7 +608,7 @@ describe("trusted local Submit", () => {
         statements: costs.costs.length,
         roundTrips: costs.roundTrips(),
         rowsWritten: costs.totals().rows_written,
-      }).toEqual({ statements: 5, roundTrips: 4, rowsWritten: 0 });
+      }).toEqual({ statements: 6, roundTrips: 4, rowsWritten: 0 });
       // The 4 changed captures are in the first page, and the answer leaves them out.
       expect(first).toMatchObject({ page: 0, pages: 2 });
       expect(first.items.map((item) => item.key)).toEqual(unchanged(ordered.slice(0, 2_000)));
@@ -740,7 +740,9 @@ describe("trusted local Submit", () => {
     // Each count is the count of `main` before the column. One statement writes
     // the 6 review rows, and D1 counts 29 written rows for them with the indexes.
     expect(rowWrites.map((cost) => cost.rows_written)).toEqual([29]);
-    expect(costs.totals().rows_written).toBe(142);
+    // The run gets 2 automatic approvals, and the index of `decision_id` in
+    // `visonaut_reservations` adds one written row for each.
+    expect(costs.totals().rows_written).toBe(144);
     const stored = await nativeDatabase
       .prepare(
         "SELECT item_key,reference_json FROM visonaut_comparison_rows WHERE comparison_id=? ORDER BY item_key",

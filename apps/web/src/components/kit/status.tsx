@@ -8,9 +8,11 @@ import {
   CircleCheck,
   CircleDashed,
   CircleDot,
+  CircleEllipsis,
   CircleMinus,
   CirclePlus,
   CircleX,
+  Ellipsis,
   Equal,
   LoaderCircle,
   Minus,
@@ -28,7 +30,7 @@ import { reviewStateWords, type RunReviewState } from "@visonaut/protocol";
 import { markStroke, stampMotion } from "./tokens.ts";
 
 /**
- * The one status vocabulary: the eight run states, the seven variant states
+ * The one status vocabulary: the eight run states, the eight variant states
  * (four of them are also run states), and the two kinds that a strip shows
  * for a decided variant (`added` and `removed`).
  */
@@ -43,6 +45,7 @@ export type StatusName =
   | "replaced"
   | "approved"
   | "auto-approved"
+  | "changed"
   | "unchanged"
   | "added"
   | "removed";
@@ -54,6 +57,8 @@ export type ReviewStatus =
   | "comparing"
   | "rejected"
   | "approved"
+  // A change of an old run whose decision the service deleted.
+  | "changed"
   | "unchanged";
 
 /** What a variant is, against the baseline. */
@@ -118,6 +123,13 @@ export const statusStyles: Record<StatusName, StatusStyle> = {
   },
   approved: { label: "Approved", role: "success", icon: CircleCheck, glyph: Check },
   "auto-approved": { label: "Auto-approved", role: "neutral", icon: CheckCheck, glyph: CheckCheck },
+  changed: {
+    label: "Decision deleted",
+    role: "neutral",
+    icon: CircleEllipsis,
+    glyph: Ellipsis,
+    quiet: true,
+  },
   // `Minus` is a removed screenshot in a strip, so an unchanged one is `Equal`
   // in both forms.
   unchanged: { label: "Unchanged", role: "neutral", icon: Equal, glyph: Equal, quiet: true },
@@ -148,6 +160,7 @@ export const variantStatusOrder: readonly StatusName[] = [
   "comparing",
   "approved",
   "auto-approved",
+  "changed",
   "unchanged",
 ];
 

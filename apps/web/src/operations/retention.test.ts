@@ -29,6 +29,7 @@ import * as mainRetirement from "./main-retirement.ts";
 import { promoteBaselines } from "./promotions.ts";
 import { expireComparisonReferences } from "./snapshot-retention.ts";
 import { expireRunImages, imagePrefix, type RetainedImageOwner } from "./retention.ts";
+import * as reviewRowRetention from "./review-row-retention.ts";
 import { readClosedSummary, summarizeClosedRuns } from "./closed-summary.ts";
 import {
   captured,
@@ -104,20 +105,13 @@ async function byteStates(database: TestDatabase) {
 }
 
 /**
- * The number of rows in each table that the release must not change: the
- * runs, their comparisons, their comparison rows, and their decisions. The
- * deletion of the rows of closed runs comes with #276. The summary step and
- * the image collector change the capture and image rows of a closed run, with
- * or without the release, so this list does not have them.
+ * The number of rows in each table that no step deletes: the runs and their
+ * comparisons. The summary step and the image collector change the capture and
+ * image rows of a closed run, and `review-row-retention` deletes its comparison
+ * rows and its decisions, so this list does not have them.
  */
 async function keptRows(database: Database) {
-  const tables = [
-    "visonaut_runs",
-    "work_retained_runs",
-    "visonaut_comparisons",
-    "visonaut_comparison_rows",
-    "visonaut_decisions",
-  ];
+  const tables = ["visonaut_runs", "work_retained_runs", "visonaut_comparisons"];
   const counts: Record<string, number> = {};
   for (const table of tables) {
     const row = await database
@@ -280,6 +274,14 @@ describe("retention of inventory runs in the complete operations pass", () => {
     // The inventories and the bookkeeping rows stay.
     expect(objectKeys(fixture)).toEqual(expect.arrayContaining(inventories));
     expect(await keptRows(database)).toEqual(rows);
+    // The current baseline and the open pull request keep their rows. So does
+    // "a": the first run introduced each screenshot, and the reservations of
+    // the lineage `main`, which always gets a new run, name its decisions.
+    const reviewRows: Record<string, number | undefined> = {};
+    for (const id of ["a", "b", "c", "d", "open"]) {
+      reviewRows[id] = (await rowsOf(database, id))?.rows;
+    }
+    expect(reviewRows).toEqual({ a: 2, b: 0, c: 0, d: 1, open: 1 });
     const summaries = await database
       .prepare("SELECT run_id FROM visonaut_closed_summaries WHERE state='ready' ORDER BY run_id")
       .all<{ run_id: string }>();
@@ -609,33 +611,11 @@ describe("retention of inventory runs in the complete operations pass", () => {
   );
 });
 
-/**
- * Delete the changed rows and the decisions of a released run, in the order
- * that step 4 of #276 names: the reservations and the replacements that point
- * at its decisions, then its decisions, then its comparison rows. Step 4 does
- * not exist yet, so the test deletes the rows with these plain statements.
- */
-async function deleteReleasedRows(database: Database, runId: string) {
-  const rows = `SELECT row.id FROM visonaut_comparison_rows row
-    JOIN visonaut_comparisons comparison ON comparison.id=row.comparison_id
-    WHERE comparison.run_id=?`;
-  const decisions = `SELECT id FROM visonaut_decisions WHERE row_id IN (${rows})`;
-  await database.batch([
-    database
-      .prepare(`DELETE FROM visonaut_reservations WHERE decision_id IN (${decisions})`)
-      .bind(runId),
-    database
-      .prepare(
-        `DELETE FROM visonaut_decision_replacements WHERE source_decision_id IN (${decisions}) OR replacement_decision_id IN (${decisions})`,
-      )
-      .bind(runId, runId),
-    database.prepare(`DELETE FROM visonaut_decisions WHERE row_id IN (${rows})`).bind(runId),
-    database
-      .prepare(
-        "DELETE FROM visonaut_comparison_rows WHERE comparison_id IN (SELECT id FROM visonaut_comparisons WHERE run_id=?)",
-      )
-      .bind(runId),
-  ]);
+/** Turn off the deletion of the review rows, for the behavior with the rows present. */
+function keepReviewRows() {
+  return vi
+    .spyOn(reviewRowRetention, "releaseClosedReviewRows")
+    .mockResolvedValue({ completed: [], deferred: [], attention: [], hasMore: false });
 }
 
 /** The number of comparison rows and decisions of a run. */
@@ -752,10 +732,18 @@ async function baseline(fixture: Fixture, items: Record<string, string>) {
   return service;
 }
 
-/** Close a pull request run, and run the operations after the window. */
-async function release(fixture: Fixture, service: Service, runId: string) {
+/**
+ * Close a run, and run the operations after the window. The pull request of
+ * the run stays open, unless the reason is its close.
+ */
+async function release(
+  fixture: Fixture,
+  service: Service,
+  runId: string,
+  reason?: "pull-request-closed",
+) {
   fixture.state.time += day;
-  await service.retireRun({ runId, now: fixture.state.time });
+  await service.retireRun({ runId, now: fixture.state.time, reason });
   fixture.state.time += afterRetention;
   return runUntilIdle(fixture);
 }
@@ -765,8 +753,8 @@ const pullRequest = { kind: "pull_request", lineageKey: "pr" } as const;
 // The five readers of step 1 of #276: the carried approval and the automatic
 // approval (local-comparison.ts), the promotion guard (baseline-promotion.ts),
 // the check counts (review-status.ts), and the acceptance of a closed summary
-// (closed-summary.ts). Each case runs one time with the rows of the released
-// run and one time without them.
+// (closed-summary.ts). A case that compares the two runs one time with the
+// deletion of `review-row-retention` turned off.
 describe("the readers of a released run", () => {
   /**
    * The pull request "gone" changes "x" and introduces "z", and it closes.
@@ -785,10 +773,14 @@ describe("the readers of a released run", () => {
       kind: "pull_request",
       items: changed,
     });
-    expect(await release(fixture, service, "gone")).toEqual({ deleted: ["gone"], attention: [] });
-    if (deleteReleased) {
-      await deleteReleasedRows(database, "gone");
-    }
+    const kept = deleteReleased ? null : keepReviewRows();
+    expect(await release(fixture, service, "gone", "pull-request-closed")).toEqual({
+      deleted: ["gone"],
+      attention: [],
+    });
+    // The later runs keep their rows in both cases, so that the results below
+    // can read them.
+    using _rows = kept ?? keepReviewRows();
     const released = await rowsOf(database, "gone");
     const now = fixture.state.time;
     // Another pull request has the same images in its own lineage. Its first
@@ -887,7 +879,7 @@ describe("the readers of a released run", () => {
    * gets the automatic approval, with the reservation of the lineage. Then a
    * main run changes "y", and the next push "b" removes "y" and changes "s".
    */
-  const reservedDecisions = async (deleteReleased: boolean) => {
+  it("needs the run whose removal decision the reservation of an open lineage names", async () => {
     using database = new TestDatabase();
     const fixture = productionFixture(database);
     const service = await baseline(fixture, { x: "base", y: "base" });
@@ -907,9 +899,9 @@ describe("the readers of a released run", () => {
       items: { x: "base", y: "next" },
     });
     expect(await release(fixture, service, "a")).toEqual({ deleted: ["a"], attention: [] });
-    if (deleteReleased) {
-      await deleteReleasedRows(database, "a");
-    }
+    // Without the rows of "a", the removal would get a second automatic
+    // approval. So "a" keeps them while the lineage "pr" can get a new run.
+    expect(await rowsOf(database, "a")).toEqual({ rows: 2, decisions: 2 });
     await inventoryRun(fixture.context, {
       ...pullRequest,
       id: "b",
@@ -917,20 +909,68 @@ describe("the readers of a released run", () => {
       relatedRunIds: ["a"],
       approve: false,
     });
-    return { a: first, b: await decisionsOf(database, "b") };
-  };
-
-  it("needs the run whose removal decision the reservation of an open lineage names", async () => {
-    const first = { s: "automatic approved", y: "automatic approved" };
-    // Today the lineage gets one automatic approval of each identity.
-    expect(await reservedDecisions(false)).toEqual({ a: first, b: { s: "none", y: "none" } });
-    // Without the rows of "a", the removal gets a second automatic approval.
-    // So step 4 keeps "a" while the lineage "pr" can get a new run. The
-    // introduction does not: the identity history of the lineage blocks it.
-    expect(await reservedDecisions(true)).toEqual({
-      a: first,
-      b: { s: "none", y: "automatic approved" },
+    expect({ a: first, b: await decisionsOf(database, "b") }).toEqual({
+      a: { s: "automatic approved", y: "automatic approved" },
+      b: { s: "none", y: "none" },
     });
+    // The close of the pull request ends the lineage.
+    fixture.state.time += day;
+    await service.retireRun({
+      runId: "b",
+      now: fixture.state.time,
+      reason: "pull-request-closed",
+    });
+    fixture.state.time += day;
+    expect(await runUntilIdle(fixture)).toMatchObject({ attention: [] });
+    expect(await rowsOf(database, "a")).toEqual({ rows: 0, decisions: 0 });
+  });
+
+  it("needs the run of a merged pull request that removed a screenshot", async () => {
+    using database = new TestDatabase();
+    const fixture = productionFixture(database);
+    const service = await baseline(fixture, { x: "base", y: "base" });
+    const removal = { items: { x: "base" }, approve: false };
+    await inventoryRun(fixture.context, { ...pullRequest, ...removal, id: "merged" });
+    // No other lineage has this run as an ancestor.
+    await inventoryRun(fixture.context, {
+      ...pullRequest,
+      ...removal,
+      lineageKey: "abandoned",
+      id: "abandoned",
+    });
+    await inventoryRun(fixture.context, {
+      id: "merge",
+      kind: "main",
+      items: { x: "base" },
+      relatedRunIds: ["merged"],
+    });
+    await runUntilIdle(fixture);
+    fixture.state.time += day;
+    await inventoryRun(fixture.context, {
+      id: "restores",
+      kind: "main",
+      items: { x: "base", y: "again" },
+      relatedRunIds: ["merge"],
+    });
+    const reason = "pull-request-closed";
+    await service.retireRun({ runId: "abandoned", now: fixture.state.time, reason });
+    await release(fixture, service, "merged", reason);
+    // The next walk comes after the release of "merge", which has a copy of
+    // the approval, so only the reservation can keep "merged".
+    fixture.state.time += day;
+    await runUntilIdle(fixture);
+    expect(await rowsOf(database, "merge")).toEqual({ rows: 0, decisions: 0 });
+    expect(await rowsOf(database, "abandoned")).toEqual({ rows: 0, decisions: 0 });
+    expect(await rowsOf(database, "merged")).toEqual({ rows: 1, decisions: 1 });
+    // The second removal of the same screenshot needs a person.
+    await inventoryRun(fixture.context, {
+      ...pullRequest,
+      ...removal,
+      lineageKey: "second",
+      id: "second",
+      relatedRunIds: ["restores"],
+    });
+    expect(await decisionsOf(database, "second")).toEqual({ y: "none" });
   });
 
   it("needs the run with a rejection in force while a kept run approved the same tuple", async () => {
@@ -966,9 +1006,8 @@ describe("the readers of a released run", () => {
     fixture.state.time += afterRetention;
     expect(await runUntilIdle(fixture)).toEqual({ deleted: ["a", "r"], attention: [] });
     // No reservation and no copy points at a decision of "r". Only the
-    // rejection keeps it: with its rows deleted, "m" copies the approval of
-    // "a". Step 4 adds this condition and runs its deletion here, and the
-    // assertions below must still pass.
+    // rejection keeps it: with its rows deleted, "m" would copy the approval
+    // of "a".
     // https://github.com/ariakit/visonaut/issues/276#issuecomment-6209963921
     const pointers = await database
       .prepare(
@@ -985,6 +1024,134 @@ describe("the readers of a released run", () => {
     await inventoryRun(fixture.context, { ...pull, id: "m", relatedRunIds: ["l"] });
     expect(await decisionsOf(database, "m")).toEqual({ s: "copied automatic approved", x: "none" });
     expect(await rowsOf(database, "r")).toEqual({ rows: 2, decisions: 3 });
+    // The run "a" also waits for "r", which has a copy from "a". The close of
+    // the pull request releases both.
+    fixture.state.time += day;
+    await service.retireRun({
+      runId: "m",
+      now: fixture.state.time,
+      reason: "pull-request-closed",
+    });
+    fixture.state.time += afterRetention;
+    expect(await runUntilIdle(fixture)).toMatchObject({ attention: [] });
+    fixture.state.time += day;
+    expect(await runUntilIdle(fixture)).toMatchObject({ attention: [] });
+    for (const id of ["a", "r", "l", "m"]) {
+      expect(await rowsOf(database, id)).toEqual({ rows: 0, decisions: 0 });
+    }
+  });
+
+  it("needs the run with a rejection in force after the merge of its pull request", async () => {
+    using database = new TestDatabase();
+    const fixture = productionFixture(database);
+    const service = await baseline(fixture, { x: "base", y: "base" });
+    const pull = { ...pullRequest, items: { x: "changed" }, approve: false };
+    const reason = "pull-request-closed";
+    // The first pull request changes "x" and removes "y". The reservation of
+    // the removal keeps its approval of "x".
+    await inventoryRun(fixture.context, { ...pull, lineageKey: "first", id: "first" });
+    const approval = { runId: "first", itemKey: "x", verdict: "approved" } as const;
+    await decide({ service, ...approval, now: fixture.state.time });
+    await service.retireRun({ runId: "first", now: fixture.state.time, reason });
+    const main = { kind: "main", items: { x: "base" } } as const;
+    await inventoryRun(fixture.context, {
+      ...main,
+      id: "merged",
+      items: { x: "changed" },
+      relatedRunIds: ["first"],
+    });
+    await runUntilIdle(fixture);
+    fixture.state.time += day;
+    await inventoryRun(fixture.context, { ...main, id: "reverted", relatedRunIds: ["merged"] });
+    await runUntilIdle(fixture);
+    fixture.state.time += day;
+    // The second pull request changes "x" again. The reviewer rejects the
+    // copied approval, and the pull request merges with the rejection.
+    await inventoryRun(fixture.context, {
+      ...pull,
+      lineageKey: "second",
+      id: "second",
+      relatedRunIds: ["reverted"],
+    });
+    expect(await decisionsOf(database, "second")).toEqual({ x: "copied human approved" });
+    fixture.state.time += day;
+    const rejection = { runId: "second", itemKey: "x", verdict: "rejected" } as const;
+    await decide({ service, ...rejection, now: fixture.state.time });
+    await service.retireRun({ runId: "second", now: fixture.state.time, reason });
+    const again = { ...main, items: { x: "changed" }, approve: false };
+    await inventoryRun(fixture.context, {
+      ...again,
+      id: "again",
+      relatedRunIds: ["reverted", "second"],
+    });
+    expect(await decisionsOf(database, "again")).toEqual({ x: "none" });
+    fixture.state.time += afterRetention;
+    await runUntilIdle(fixture);
+    fixture.state.time += day;
+    await runUntilIdle(fixture);
+    await inventoryRun(fixture.context, { ...again, id: "later", relatedRunIds: ["again"] });
+    // Without the rejection, this run would copy the approval of "first".
+    expect(await decisionsOf(database, "later")).toEqual({ x: "none" });
+    expect(await rowsOf(database, "second")).toEqual({ rows: 1, decisions: 2 });
+  });
+
+  it("needs the merged run that added a screenshot which no main run compared", async () => {
+    using database = new TestDatabase();
+    const fixture = productionFixture(database);
+    const service = await baseline(fixture, { x: "base" });
+    const adds = { ...pullRequest, items: { x: "base", n: "new" }, approve: false };
+    await inventoryRun(fixture.context, { ...adds, lineageKey: "first", id: "first" });
+    expect(await decisionsOf(database, "first")).toEqual({ n: "automatic approved" });
+    // The run of the merge never compared, and the next main run has the
+    // revert. So the history of `main` has no "n".
+    const main = { kind: "main", items: { x: "base" } } as const;
+    await inventoryRun(fixture.context, { ...main, id: "reverted", relatedRunIds: ["first"] });
+    await runUntilIdle(fixture);
+    await release(fixture, service, "first", "pull-request-closed");
+    expect(await rowsOf(database, "first")).toEqual({ rows: 1, decisions: 1 });
+    await inventoryRun(fixture.context, {
+      ...adds,
+      items: { x: "base", n: "other" },
+      lineageKey: "second",
+      id: "second",
+      relatedRunIds: ["reverted"],
+    });
+    expect(await decisionsOf(database, "second")).toEqual({ n: "none" });
+  });
+
+  it("releases a merged run that added a screenshot which main compared", async () => {
+    using database = new TestDatabase();
+    const fixture = productionFixture(database);
+    const service = await baseline(fixture, { x: "base" });
+    const items = { x: "base", n: "new" };
+    await inventoryRun(fixture.context, { ...pullRequest, items, id: "first", approve: false });
+    // The history of `main` gets "n" here, so it stops a second introduction.
+    const main = { kind: "main", items } as const;
+    await inventoryRun(fixture.context, { ...main, id: "merged", relatedRunIds: ["first"] });
+    await runUntilIdle(fixture);
+    fixture.state.time += day;
+    await inventoryRun(fixture.context, { ...main, id: "next", relatedRunIds: ["merged"] });
+    await release(fixture, service, "first", "pull-request-closed");
+    // The next walk comes after the release of the copy in "merged".
+    fixture.state.time += day;
+    await runUntilIdle(fixture);
+    expect(await rowsOf(database, "first")).toEqual({ rows: 0, decisions: 0 });
+  });
+
+  it("needs the rejection of a merged run when the approval comes after the window", async () => {
+    using database = new TestDatabase();
+    const fixture = productionFixture(database);
+    const service = await baseline(fixture, { x: "base" });
+    const pull = { ...pullRequest, items: { x: "changed" }, approve: false };
+    await inventoryRun(fixture.context, { ...pull, lineageKey: "first", id: "first" });
+    const rejection = { runId: "first", itemKey: "x", verdict: "rejected" } as const;
+    await decide({ service, ...rejection, now: fixture.state.time });
+    const main = { kind: "main", items: { x: "base" } } as const;
+    await inventoryRun(fixture.context, { ...main, id: "merged", relatedRunIds: ["first"] });
+    await runUntilIdle(fixture);
+    // No run has an approval of the images when the window ends.
+    await release(fixture, service, "first", "pull-request-closed");
+    expect(await rowsOf(database, "first")).toEqual({ rows: 1, decisions: 1 });
   });
 
   /** The run "a" approves "x". The next push "b" comes after its release. */
@@ -993,10 +1160,8 @@ describe("the readers of a released run", () => {
     const fixture = productionFixture(database);
     const service = await baseline(fixture, { x: "base" });
     await inventoryRun(fixture.context, { ...pullRequest, id: "a", items: { x: "changed" } });
+    using _rows = deleteReleased ? undefined : keepReviewRows();
     expect(await release(fixture, service, "a")).toEqual({ deleted: ["a"], attention: [] });
-    if (deleteReleased) {
-      await deleteReleasedRows(database, "a");
-    }
     await inventoryRun(fixture.context, {
       ...pullRequest,
       id: "b",
@@ -1014,7 +1179,7 @@ describe("the readers of a released run", () => {
     expect(await laterPush(true)).toEqual({ x: "none" });
   });
 
-  it("refuses the deletion while a copy in a run that is not released points at a decision", async () => {
+  it("keeps the source of a copy until the run of the copy is released", async () => {
     using database = new TestDatabase();
     const fixture = productionFixture(database);
     const service = await baseline(fixture, { x: "base" });
@@ -1036,12 +1201,11 @@ describe("the readers of a released run", () => {
     expect(await runUntilIdle(fixture)).toEqual({ deleted: ["a"], attention: [] });
     // The copy in "b" names the decision of "a" in source_decision_id, which
     // is a foreign key. So the deletion of "a" waits for the release of "b".
-    await expect(deleteReleasedRows(database, "a")).rejects.toThrow(/FOREIGN KEY/);
     expect(await rowsOf(database, "a")).toEqual({ rows: 1, decisions: 1 });
     fixture.state.time += gap;
     expect(await runUntilIdle(fixture)).toEqual({ deleted: ["b"], attention: [] });
-    await deleteReleasedRows(database, "b");
-    await deleteReleasedRows(database, "a");
+    // One walk releases both, because it starts with the newer run.
+    expect(await rowsOf(database, "b")).toEqual({ rows: 0, decisions: 0 });
     expect(await rowsOf(database, "a")).toEqual({ rows: 0, decisions: 0 });
   });
 });
@@ -1116,8 +1280,8 @@ describe("the D1 writes of a release", () => {
   }, 120_000);
 });
 
-// Step 4 of #276 deletes the rows of a released run, so the run row keeps the
-// three review counts of its closed page.
+// The release deletes the rows of a closed run, so the run row keeps the three
+// review counts of its page.
 describe("the review counts in the run row", () => {
   const runtime = new Miniflare(
     convertV4MiniflareOptions({
@@ -1167,7 +1331,8 @@ describe("the review counts in the run row", () => {
     });
 
     fixture.state.time += day;
-    await service.retireRun({ runId: "counted", now: fixture.state.time });
+    const reason = "pull-request-closed";
+    await service.retireRun({ runId: "counted", now: fixture.state.time, reason });
     fixture.state.time += afterRetention;
     measured.reset();
     expect(await runUntilIdle(fixture)).toMatchObject({ attention: [] });
@@ -1179,7 +1344,12 @@ describe("the review counts in the run row", () => {
     // One write for each closed run: "counted", and the accepted run of the
     // baseline, which closed when it became the baseline.
     const summaryWrite = ["UPDATE visonaut_runs SET plan_json='{}'", 1];
-    expect(runWrites()).toEqual([summaryWrite, summaryWrite]);
+    // The release of "counted" marks its run row one time.
+    const releaseWrite = [
+      "UPDATE visonaut_runs SET review_rows_state=?1 WHERE id=?2 AND review_rows_state IS NOT ?1",
+      1,
+    ];
+    expect(runWrites()).toEqual([summaryWrite, summaryWrite, releaseWrite]);
     expect(await storedCounts(native, "counted")).toEqual(counts);
     expect(await storedCounts(native, "base")).toEqual({ pending: 0, rejected: 0, approved: 4 });
     measured.reset();

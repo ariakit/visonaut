@@ -44,6 +44,7 @@ function acceptanceValiditySql() {
         JOIN visonaut_runs target_run ON target_run.id = target_comparison.run_id
         WHERE source_row.id = decision.row_id AND source_row.decision_id = decision.id
         AND source_run.project_id = target_run.project_id
+        AND source_run.review_rows_state IS NULL
         AND (source_run.id = target_run.id OR EXISTS (SELECT 1 FROM visonaut_lineage lineage
           WHERE lineage.source_run_id = source_run.id AND lineage.target_run_id = target_run.id))
         AND NOT ${newerRejectionSql()})`;

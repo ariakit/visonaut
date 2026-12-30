@@ -76,7 +76,7 @@ type StoredCountsRun = Pick<RunRow, "review_pending" | "review_rejected" | "revi
  * The three counts that the closed summary stored in the run row, or `null`
  * when it has not stored them yet. It stores all three or none.
  */
-export function storedReviewCounts(run: StoredCountsRun): ReviewCounts | null {
+export function storedReviewCounts(run: Partial<StoredCountsRun>): ReviewCounts | null {
   const { review_pending: pending, review_rejected: rejected, review_approved: approved } = run;
   if (pending == null || rejected == null || approved == null) return null;
   return { pending, rejected, approved };

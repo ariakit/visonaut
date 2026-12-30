@@ -16,6 +16,7 @@ import { expireExports } from "./exports.ts";
 import { noteCause, type CountedCause } from "./failure.ts";
 import { promoteBaselines } from "./promotions.ts";
 import { expireRunImages } from "./retention.ts";
+import { releaseClosedReviewRows } from "./review-row-retention.ts";
 import { retireReplacedMainRuns } from "./main-retirement.ts";
 import type { OperationsContext, OperationsQueueLog, OperationReport } from "./types.ts";
 export * from "./types.ts";
@@ -125,6 +126,7 @@ export async function runOperations(
     ["source-retention", () => retireSourceBaselines(context)],
     ["snapshot-retention", () => expireSnapshotImages(context)],
     ["retention", () => expireRunImages(context)],
+    ["review-row-retention", () => releaseClosedReviewRows(context)],
     [
       "profile-retention",
       () => pruneCaptureProfiles(context.database, context.budget.objectsPerStep),
@@ -138,6 +140,7 @@ export async function runOperations(
       "source-retention",
       "snapshot-retention",
       "retention",
+      "review-row-retention",
     ]),
     profiles: new Set(["profile-retention"]),
   };

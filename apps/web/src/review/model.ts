@@ -60,6 +60,8 @@ export interface ReviewVariant {
   referenceProfile?: string;
   candidateProfile?: string;
   error?: string;
+  /** True for a change of a run whose decisions are deleted. The reader takes it from the header. */
+  decisionDeleted?: boolean;
   /** The read-only reason of a closed run, which the reader takes from the header of the answer. */
   rejectDisabledReason?: string;
   approveDisabledReason?: string;
@@ -104,6 +106,11 @@ export interface ReviewModel {
   /** Open service alerts, the count of the Status link of the header. */
   alertCount?: number;
   evidenceState?: "summary";
+  /**
+   * True when the service deleted the decisions of the run. The counts and the
+   * changes stay, and no change has its decision.
+   */
+  decisionsDeleted?: boolean;
   imagesExpired?: boolean;
   run: {
     id: string;

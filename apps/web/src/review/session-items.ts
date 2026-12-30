@@ -45,12 +45,15 @@ export function getVariantAxes(variant: Pick<ReviewVariant, "key" | "labelParts"
 }
 
 /** The state of one variant, as the list and the variant control show it. */
-export function getVariantStatus(variant: Pick<ReviewVariant, "kind" | "verdict">): ReviewStatus {
+export function getVariantStatus(
+  variant: Pick<ReviewVariant, "kind" | "verdict" | "decisionDeleted">,
+): ReviewStatus {
   if (variant.kind === "error") return "problem";
   if (variant.kind === "pending") return "comparing";
   if (variant.kind === "unchanged") return "unchanged";
   if (variant.verdict === "rejected") return "rejected";
   if (variant.verdict === "approved") return "approved";
+  if (variant.decisionDeleted) return "changed";
   return "needs-review";
 }
 
@@ -62,6 +65,7 @@ function getItemStatus(variants: readonly SessionVariant[]): ReviewStatus {
     "comparing",
     "rejected",
     "approved",
+    "changed",
     "unchanged",
   ];
   const present = new Set(variants.map((variant) => variant.status));

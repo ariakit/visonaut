@@ -20,6 +20,7 @@ import { CAPTURE_PAGE_ROWS, identityKey, runClosedReasons } from "@visonaut/prot
 import {
   readReviewCapturePage,
   readReviewInventory,
+  releasedReviewRows,
   unchangedReviewRows,
   withImageByteState,
   type CapturePagePlace,
@@ -532,7 +533,8 @@ const capturePageNotFound = "The capture page was not found.";
  * place in the order of the item key and then the variant key, which is the
  * order of the capture pages of the protocol. The answer leaves out a capture
  * with a stored review row, because the first response has it. It fails for a
- * capture that has a change and no stored row. A run in pages reads its page
+ * capture that has a change and no stored row, unless the rows of the run are
+ * released. A run in pages reads its page
  * index and one stored page, and not its complete capture list.
  */
 export async function reviewCapturePage(
@@ -555,14 +557,21 @@ export async function reviewCapturePage(
   const { evidence, captures, page, pages } = read;
   // The identities of the stored rows: a capture of the page with a change
   // must have one. The rows grow with the changes of the run, not its captures.
-  const [policies, identities] = await context.database.batch([
+  // The release can start after the read of the run, so its state comes from
+  // the batch of the identities.
+  const [policies, identities, states] = await context.database.batch([
     context.database
       .prepare("SELECT policy_json FROM visonaut_policies WHERE digest = ?")
       .bind(comparison.policy_digest),
     context.database
       .prepare("SELECT item_key, variant_key FROM visonaut_comparison_rows WHERE comparison_id = ?")
       .bind(comparison.id),
+    context.database
+      .prepare("SELECT review_rows_state FROM visonaut_runs WHERE id = ?")
+      .bind(run.id),
   ]);
+  const released =
+    batchRows<Pick<RunRow, "review_rows_state">>(states)[0]?.review_rows_state != null;
   const policy = batchRows<{ policy_json: string }>(policies)[0];
   const stored = new Set(
     batchRows<{ item_key: string; variant_key: string }>(identities).map((row) =>
@@ -570,7 +579,12 @@ export async function reviewCapturePage(
     ),
   );
   const { items } = reviewItems({
-    rows: unchangedReviewRows(evidence, captures, comparison.id, stored),
+    rows: unchangedReviewRows({
+      evidence,
+      captures,
+      comparisonId: comparison.id,
+      stored: released ? null : stored,
+    }),
     // Each capture and each baseline of a page comes from the capture lists.
     captures: new Map(),
     images: new Map(evidence.images.map((image) => [image.id, image])),
@@ -672,64 +686,75 @@ export async function reviewModel(
     state: ComparisonState;
     createdAt: number;
   }>(metadata[1]);
-  const [status, rows, storedEvidence, eligibleApprovalRowIds, closedCounts] = await Promise.all([
-    // The status reader gets the rows of this read, and reads only the others.
-    context.service.status(run.id, { run, project, comparison: liveComparison }),
-    archive
-      ? archive.sections.comparisonRows
-          .filter((row) => row.comparison_id === comparison?.id)
-          .map(historyReviewRow)
-          .sort(
-            (first, second) => first.ordinal - second.ordinal || first.id.localeCompare(second.id),
-          )
-      : comparison
-        ? context.service.reviewRows(comparison.id)
-        : [],
-    // The policy stays in D1 after the closed summary. The summary has the
-    // decisions, and the capture lists have the captures and the images.
-    comparison
-      ? context.database.batch([
-          context.database
-            .prepare("SELECT policy_json FROM visonaut_policies WHERE digest = ?")
-            .bind(comparison.policy_digest),
-          ...(archive
-            ? []
-            : [
-                context.database
-                  .prepare(
-                    "SELECT c.id, c.image_id, c.metadata_json FROM visonaut_captures c WHERE c.id IN (SELECT candidate_capture_id FROM visonaut_comparison_rows WHERE comparison_id = ? UNION SELECT reference_capture_id FROM visonaut_comparison_rows WHERE comparison_id = ?)",
-                  )
-                  .bind(comparison.id, comparison.id),
-                context.database
-                  .prepare(
-                    "SELECT i.id, i.digest, i.width, i.height FROM visonaut_images i WHERE i.run_id = (SELECT run_id FROM visonaut_comparisons WHERE id = ?) OR i.id IN (SELECT c.image_id FROM visonaut_captures c JOIN visonaut_comparison_rows r ON r.reference_capture_id = c.id OR r.candidate_capture_id = c.id WHERE r.comparison_id = ?)",
-                  )
-                  .bind(comparison.id, comparison.id),
-                context.database
-                  .prepare(
-                    decisionsWithSourceSql(
-                      "decision.id IN (SELECT decision_id FROM visonaut_comparison_rows WHERE comparison_id = ? UNION SELECT source_decision_id FROM visonaut_comparison_rows WHERE comparison_id = ?)",
-                    ),
-                  )
-                  .bind(comparison.id, comparison.id),
-              ]),
-        ])
-      : null,
-    archive
-      ? archive.sections.acceptance.map((row) => historyString(row, "id"))
-      : comparison
-        ? context.service.eligibleApprovalRowIds(comparison.id)
-        : [],
-    run.active ? null : closedRunCounts(context.database, run),
-  ]);
+  const [status, storedRows, storedEvidence, eligibleApprovalRowIds, closedCounts] =
+    await Promise.all([
+      // The status reader gets the rows of this read, and reads only the others.
+      context.service.status(run.id, { run, project, comparison: liveComparison }),
+      archive
+        ? archive.sections.comparisonRows
+            .filter((row) => row.comparison_id === comparison?.id)
+            .map(historyReviewRow)
+            .sort(
+              (first, second) =>
+                first.ordinal - second.ordinal || first.id.localeCompare(second.id),
+            )
+        : comparison
+          ? context.service.reviewRows(comparison.id)
+          : [],
+      // The policy stays in D1 after the closed summary. The summary has the
+      // decisions, and the capture lists have the captures and the images.
+      comparison
+        ? context.database.batch([
+            context.database
+              .prepare("SELECT policy_json FROM visonaut_policies WHERE digest = ?")
+              .bind(comparison.policy_digest),
+            ...(archive
+              ? []
+              : [
+                  context.database
+                    .prepare(
+                      "SELECT c.id, c.image_id, c.metadata_json FROM visonaut_captures c WHERE c.id IN (SELECT candidate_capture_id FROM visonaut_comparison_rows WHERE comparison_id = ? UNION SELECT reference_capture_id FROM visonaut_comparison_rows WHERE comparison_id = ?)",
+                    )
+                    .bind(comparison.id, comparison.id),
+                  context.database
+                    .prepare(
+                      "SELECT i.id, i.digest, i.width, i.height FROM visonaut_images i WHERE i.run_id = (SELECT run_id FROM visonaut_comparisons WHERE id = ?) OR i.id IN (SELECT c.image_id FROM visonaut_captures c JOIN visonaut_comparison_rows r ON r.reference_capture_id = c.id OR r.candidate_capture_id = c.id WHERE r.comparison_id = ?)",
+                    )
+                    .bind(comparison.id, comparison.id),
+                  context.database
+                    .prepare(
+                      decisionsWithSourceSql(
+                        "decision.id IN (SELECT decision_id FROM visonaut_comparison_rows WHERE comparison_id = ? UNION SELECT source_decision_id FROM visonaut_comparison_rows WHERE comparison_id = ?)",
+                      ),
+                    )
+                    .bind(comparison.id, comparison.id),
+                ]),
+          ])
+        : null,
+      archive
+        ? archive.sections.acceptance.map((row) => historyString(row, "id"))
+        : comparison
+          ? context.service.eligibleApprovalRowIds(comparison.id)
+          : [],
+      run.active ? null : closedRunCounts(context.database, run),
+    ]);
   // Only the import of a baseline writes a capture list below this prefix.
   const importedBaseline = Boolean(run.inventory_key?.startsWith("baselines/import/"));
   // A closed summary has no capture rows in D1, and a run from before the
   // stored baseline has no baseline there. Both read the two capture lists.
   const inventory =
-    run.inventory_key && (archive || rows.some(lacksStoredBaseline))
+    run.inventory_key && (archive || storedRows.some(lacksStoredBaseline))
       ? await readReviewInventory(context, run)
       : null;
+  // The release can start after the first read of the run, so the state comes
+  // from the batch that read the rows.
+  const decisionsDeleted = savedRun?.review_rows_state != null;
+  // The capture list still has each change. An imported baseline compared
+  // nothing, so its list has no change.
+  const rows =
+    decisionsDeleted && inventory && comparison && !importedBaseline
+      ? releasedReviewRows(inventory, comparison.id)
+      : storedRows;
   const policyRow = storedEvidence
     ? batchRows<{ policy_json: string }>(storedEvidence[0])[0]
     : undefined;
@@ -839,6 +864,7 @@ export async function reviewModel(
     ...(archive
       ? {
           evidenceState: "summary" as const,
+          ...(decisionsDeleted ? { decisionsDeleted: true as const } : {}),
           imagesExpired: retained?.byte_state !== "live" || hasExpiredImage(items),
         }
       : {}),

@@ -256,6 +256,11 @@ export interface RunRow {
   review_pending?: number | null;
   review_rejected?: number | null;
   review_approved?: number | null;
+  /**
+   * NULL while D1 keeps the comparison rows and the decisions of the run. The
+   * page of a run with a value reads neither.
+   */
+  review_rows_state?: "deleting" | "deleted" | null;
   id: string;
   project_id: string;
   external_run_id: string;

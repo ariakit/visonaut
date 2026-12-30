@@ -20,12 +20,13 @@ export type AlertKind =
   | "reference-retention"
   | "restore"
   | "retention"
+  | "review-row-retention"
   | "snapshot-retention"
   | "staged-reconciliation"
   | "staged-retention"
   | "upstream-webhook"
   // One alert for each step of a pass that failed. Its subject is `scheduler`.
-  // Six kinds above are also the name of a step.
+  // Seven kinds above are also the name of a step.
   | "checks"
   | "comments"
   | "exports"

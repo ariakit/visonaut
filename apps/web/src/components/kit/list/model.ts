@@ -155,6 +155,7 @@ export function filterList(items: readonly SessionItem[], filter: ListFilter): L
       }
       changed = true;
       if (variant.status === "problem") continue;
+      if (variant.status === "changed") continue;
       seen.add(variant.status);
     }
     if (changed) {
@@ -241,6 +242,7 @@ const stripOrder: readonly StatusName[] = [
   "auto-approved",
   "added",
   "removed",
+  "changed",
   "unchanged",
 ];
 

@@ -490,7 +490,13 @@ async function runPass({ env, message, delivery, pass }: RunPassParams) {
     if (message.kind === "recovery") {
       const families = {
         history: ["history"],
-        retention: ["reference-retention", "source-retention", "snapshot-retention", "retention"],
+        retention: [
+          "reference-retention",
+          "source-retention",
+          "snapshot-retention",
+          "retention",
+          "review-row-retention",
+        ],
         profiles: ["profile-retention"],
       } as const;
       for (const family of Object.keys(families) as (keyof typeof families)[]) {

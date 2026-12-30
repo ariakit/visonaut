@@ -14,6 +14,7 @@ const kinds: Record<ReviewStatus, SessionVariant["kind"]> = {
   "needs-review": "changed",
   rejected: "changed",
   approved: "changed",
+  changed: "changed",
 };
 
 export function createVariant(

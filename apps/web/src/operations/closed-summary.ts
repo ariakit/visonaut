@@ -8,6 +8,7 @@ import {
   comparisonReviewCountsSql,
   pruneArchivedImageMetadataStatements,
   type Database,
+  type Result,
 } from "@visonaut/service";
 import type { ArchivedRunHistory, HistoryRow } from "./history-format.ts";
 import { recordEvent, resolveEvents } from "./common.ts";
@@ -31,10 +32,14 @@ const historicalAcceptance = `decision.verdict='approved' AND decision.revoked=0
 const expiredReason =
   "This review closed more than 30 days ago. It shows its counts, its capture list, and the decisions that the database still keeps. Images can be expired. Capture a new run for review.";
 
+const releasedReason =
+  "This review closed more than 30 days ago. It shows its counts and its capture list. The decision of each screenshot is deleted. Images can be expired. Capture a new run for review.";
+
 /**
  * The page of a closed run after its summary: the run, its comparisons, and
  * the rows and the decisions that D1 still keeps. The summary copies no row,
- * and the capture lists give the captures of the rows.
+ * and the capture lists give the captures of the rows. A run whose rows are
+ * released gives none, also while the deletion still has a part to do.
  */
 export async function readClosedSummary(
   database: Database,
@@ -64,14 +69,17 @@ export async function readClosedSummary(
       )
       .bind(runId),
   ]);
+  const released = run?.results?.[0]?.review_rows_state != null;
+  const kept = (result: Result | undefined) =>
+    released ? [] : ((result?.results ?? []) as HistoryRow[]);
   return {
-    viewUnavailableReason: expiredReason,
+    viewUnavailableReason: released ? releasedReason : expiredReason,
     sections: {
       run: run?.results ?? [],
       comparisons: comparisons?.results ?? [],
-      comparisonRows: (rows?.results ?? []) as HistoryRow[],
-      decisions: (decisions?.results ?? []) as HistoryRow[],
-      acceptance: (acceptance?.results ?? []) as HistoryRow[],
+      comparisonRows: kept(rows),
+      decisions: kept(decisions),
+      acceptance: kept(acceptance),
     },
   };
 }

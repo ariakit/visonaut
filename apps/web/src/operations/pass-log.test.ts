@@ -84,6 +84,7 @@ it("names the failed step, the queue wait, and the failed items of each step", a
         "source-retention": stepLog,
         "snapshot-retention": stepLog,
         retention: stepLog,
+        "review-row-retention": stepLog,
         "profile-retention": stepLog,
         exports: { ...stepLog, completed: 0, deferred: 0, attention: 0 },
       },

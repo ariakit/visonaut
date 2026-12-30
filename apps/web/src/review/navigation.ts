@@ -11,6 +11,7 @@ export function needsReview(variant: ReviewVariant) {
   if (variant.kind === "unchanged") return false;
   if (variant.kind === "error") return false;
   if (variant.kind === "pending") return false;
+  if (variant.decisionDeleted) return false;
   return variant.verdict === null;
 }
 
@@ -262,5 +263,6 @@ export function verdictLabel(variant: ReviewVariant) {
     return pullRequestNumber ? `Approved in #${pullRequestNumber}` : "Approved in an earlier run";
   }
   if (variant.verdict === "approved") return "Approved";
+  if (variant.decisionDeleted) return "Decision deleted";
   return "Needs review";
 }

@@ -5,6 +5,7 @@ import {
   replacedMainRunSql,
   reviewCountsSql,
   reviewStatus,
+  storedReviewCounts,
   type Database,
 } from "@visonaut/service";
 import { integer, string } from "./input.js";
@@ -65,7 +66,8 @@ function closedReason(value: unknown) {
 type ReviewStatusInput = Parameters<typeof reviewStatus>[0];
 
 /**
- * The status of a closed run with its stored rows, as if the run were open.
+ * The status of a closed run with its stored counts or its stored rows, as if
+ * the run were open. A released run has no row, so its stored counts come first.
  * The baseline of the project can move after the close, so the comparison is
  * read against its own baseline revision.
  */
@@ -77,6 +79,7 @@ function stateBeforeClose(input: ReviewStatusInput, compacted: boolean) {
   if (compacted) return;
   return reviewStatus({
     ...input,
+    ...storedReviewCounts(input.run),
     baselineRevision: input.comparison?.baseline_revision,
     run: { ...input.run, active: 1, state: "reviewing" },
   }).status;
