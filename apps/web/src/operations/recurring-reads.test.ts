@@ -38,16 +38,6 @@ beforeAll(async () => {
   await run(`${numbers(100)} INSERT INTO github_webhook_delivery
     (delivery_id,event,payload_digest,payload_json,received_at,processed_at)
     SELECT printf('%08d-0000-4000-8000-000000000000',i),'workflow_run','digest','{}',1,1 FROM n`);
-});
-afterAll(async () => runtime.dispose());
-
-// The filter for eligible runs before the rewrite. SQLite scanned every
-// snapshot for each closed accepted run.
-const formerStatusRunEligibleSql = `(run.active=1 OR (run.state='accepted' AND EXISTS(
-  SELECT 1 FROM visonaut_projects project JOIN visonaut_snapshots snapshot ON snapshot.id=project.snapshot_id
-  WHERE snapshot.run_id=run.id)))`;
-
-it("reads fewer rows for the eligible runs and returns the same runs", async () => {
   // 800 runs of two projects. Each fourth run is open, and each fourth run is a
   // closed accepted run with a snapshot. Two of these snapshots are a baseline.
   await run(`${numbers(800)} INSERT INTO visonaut_runs
@@ -63,6 +53,16 @@ it("reads fewer rows for the eligible runs and returns the same runs", async () 
     FROM visonaut_runs WHERE state='accepted'`);
   await run("UPDATE visonaut_projects SET snapshot_id='snapshot-run-13' WHERE id='other'");
   await run("UPDATE visonaut_projects SET snapshot_id='snapshot-run-9' WHERE id='project'");
+});
+afterAll(async () => runtime.dispose());
+
+// The filter for eligible runs before the rewrite. SQLite scanned every
+// snapshot for each closed accepted run.
+const formerStatusRunEligibleSql = `(run.active=1 OR (run.state='accepted' AND EXISTS(
+  SELECT 1 FROM visonaut_projects project JOIN visonaut_snapshots snapshot ON snapshot.id=project.snapshot_id
+  WHERE snapshot.run_id=run.id)))`;
+
+it("reads fewer rows for the eligible runs and returns the same runs", async () => {
   const measured = measureD1(database);
   const select = (filter: string) =>
     measured.database
