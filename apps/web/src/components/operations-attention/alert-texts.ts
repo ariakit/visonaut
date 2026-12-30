@@ -121,6 +121,10 @@ export const alertTexts: Record<AlertKind, AlertKindText> = {
     ...storageCleanup,
     codes: { "step-failed": stepText("image cleanup") },
   },
+  "review-row-retention": {
+    ...storageCleanup,
+    codes: { "step-failed": stepText("review row cleanup") },
+  },
   "snapshot-retention": {
     ...storageCleanup,
     codes: { "step-failed": stepText("snapshot cleanup") },

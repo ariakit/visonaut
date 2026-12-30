@@ -59,6 +59,8 @@ export function getRunProgress(model: ReviewModel): RunProgress {
         failed += 1;
       } else if (variant.kind === "pending") {
         comparing += 1;
+      } else if (variant.decisionDeleted) {
+        changed = true;
       } else if (needsReview(variant)) {
         open += 1;
         changed = true;
@@ -73,6 +75,13 @@ export function getRunProgress(model: ReviewModel): RunProgress {
     if (changed) {
       screenshots += 1;
     }
+  }
+  // The changes of such a run have no decision, so its stored counts are the
+  // only source. The pending count includes the rejected changes.
+  if (model.decisionsDeleted) {
+    approved = model.counts.approved;
+    rejected = model.counts.rejected;
+    open = model.counts.pending - model.counts.rejected;
   }
   if (comparing > 0 || model.comparisonState === "comparing") {
     return { phase: "comparing", label: "Comparing", shares: null, failed, screenshots };

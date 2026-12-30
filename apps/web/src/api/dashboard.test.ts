@@ -511,6 +511,8 @@ it("returns why each closed run closed and the state it had before", async () =>
     { ...pull, id: "legacy", reason: null, rows: ["approved"] },
     { ...pull, id: "unsealed", reason: "replaced", rows: [] },
     { ...pull, id: "compacted", reason: "replaced", rows: ["approved"] },
+    { ...pull, id: "released", reason: "pull-request-closed", rows: [] },
+    { ...pull, id: "released-open", reason: "pull-request-closed", rows: [] },
   ] as const;
   for (const [index, entry] of closedRuns.entries()) {
     database.connection
@@ -552,6 +554,10 @@ it("returns why each closed run closed and the state it had before", async () =>
     "UPDATE visonaut_runs SET sealed_at=NULL,comparison_id=NULL WHERE id='unsealed'",
   );
   database.connection.exec("UPDATE visonaut_runs SET detail_archived=1 WHERE id='compacted'");
+  // The deletion of the rows of an old run leaves its stored counts.
+  database.connection.exec(`UPDATE visonaut_runs SET detail_archived=1,inventory_key='inventory',
+    review_rows_state='deleted',review_pending=1,review_rejected=id='released',review_approved=0
+    WHERE id IN ('released','released-open')`);
   const result = await dashboard({
     database,
     configuration: {
@@ -576,6 +582,8 @@ it("returns why each closed run closed and the state it had before", async () =>
     // It was capturing or had failed: the close replaced that state.
     ["unsealed", "superseded", "replaced", undefined],
     ["compacted", "superseded", "replaced", undefined],
+    ["released", "superseded", "pull-request-closed", "rejected"],
+    ["released-open", "superseded", "pull-request-closed", "needs-review"],
   ]);
 });
 

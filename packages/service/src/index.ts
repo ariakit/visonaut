@@ -6,6 +6,7 @@ export * from "./work.ts";
 export * from "./comparison-result.ts";
 export * from "./history.ts";
 export * from "./retention.ts";
+export * from "./review-rows-release.ts";
 export * from "./lineage.ts";
 export * from "./historical.ts";
 export * from "./review-status.ts";

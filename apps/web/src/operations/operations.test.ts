@@ -653,6 +653,7 @@ it.each([
           "source-retention",
           "snapshot-retention",
           "retention",
+          "review-row-retention",
           "profile-retention",
           "exports",
         ].map((step) => [step, step === name ? ["scheduler"] : []]),

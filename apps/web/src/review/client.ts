@@ -111,6 +111,8 @@ interface SharedReviewEvidence {
   metadata: Array<Record<string, unknown>>;
   /** The read-only reason of a closed run. The answer has it one time, in its header. */
   readOnlyReason?: string;
+  /** The decisions of the run are deleted. The answer has it one time, in its header. */
+  decisionsDeleted: boolean;
 }
 
 function variant(value: unknown, shared: SharedReviewEvidence): ReviewVariant {
@@ -129,12 +131,14 @@ function variant(value: unknown, shared: SharedReviewEvidence): ReviewVariant {
     }
     return result;
   };
+  const kind = oneOf(data.kind, ["added", "changed", "removed", "unchanged", "pending", "error"]);
+  const isChange = kind === "added" || kind === "changed" || kind === "removed";
   return {
     id: string(data.id),
     key: string(data.key),
     label: string(data.label),
     labelParts: data.labelParts == null ? undefined : values(data.labelParts).map(variantPart),
-    kind: oneOf(data.kind, ["added", "changed", "removed", "unchanged", "pending", "error"]),
+    kind,
     revision: number(data.revision),
     verdict: data.verdict === null ? null : oneOf(data.verdict, ["approved", "rejected"]),
     source: data.source === null ? null : oneOf(data.source, ["human", "automatic"]),
@@ -155,6 +159,7 @@ function variant(value: unknown, shared: SharedReviewEvidence): ReviewVariant {
     referenceProfile: optionalString(metadata.referenceProfile),
     candidateProfile: optionalString(metadata.candidateProfile),
     error: optionalString(data.error),
+    ...(shared.decisionsDeleted && isChange ? { decisionDeleted: true } : {}),
     rejectDisabledReason: shared.readOnlyReason,
     approveDisabledReason: shared.readOnlyReason,
   };
@@ -175,6 +180,7 @@ function items(data: Record<string, unknown>): ReviewItem[] {
     images: values(data.images).map(image),
     metadata: values(data.metadata).map(record),
     readOnlyReason: data.archived === true ? optionalString(data.readOnlyReason) : undefined,
+    decisionsDeleted: data.decisionsDeleted === true,
   };
   return values(data.items).map((value) => item(value, shared));
 }
@@ -202,6 +208,7 @@ export function parseReviewModel(value: unknown): ReviewModel {
     alertCount: optionalNumber(data.alertCount),
     evidenceState: data.evidenceState == null ? undefined : oneOf(data.evidenceState, ["summary"]),
     imagesExpired: data.imagesExpired == null ? undefined : boolean(data.imagesExpired),
+    ...(data.decisionsDeleted == null ? {} : { decisionsDeleted: boolean(data.decisionsDeleted) }),
     run: {
       id: string(run.id),
       ...(run.repository == null ? {} : { repository: string(run.repository) }),

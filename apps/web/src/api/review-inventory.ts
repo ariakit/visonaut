@@ -351,68 +351,165 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+interface ListedReviewRowParams {
+  evidence: ReviewPageEvidence;
+  imageById: Map<string, InventoryReviewImage>;
+  capture: InventoryCapture;
+  comparisonId: string;
+}
+
 /**
- * The review rows of the unchanged captures of one page. A capture with a
- * stored row is left out, because the first response of the run has it. Each
- * other capture must be unchanged: a capture with a change and no stored row
- * would be on no page, so the request fails.
+ * The review row of one capture, from the result that its capture list keeps.
+ * It has no decision. The result is `null` when the list lacks the evidence.
  */
-export function unchangedReviewRows(
-  evidence: ReviewPageEvidence,
-  captures: InventoryCapture[],
-  comparisonId: string,
-  stored: ReadonlySet<string>,
-): ReviewRow[] {
-  const imageById = new Map(evidence.images.map((image) => [image.id, image]));
-  const rows: ReviewRow[] = [];
-  for (const capture of captures) {
-    const identity = identityKey(capture);
-    if (stored.has(identity)) continue;
-    const reference = evidence.referenceByIdentity.get(identity);
-    const local = capture.metadata.localResult;
-    const candidate = capture.metadata.observedImage;
-    if (!reference || !isRecord(local) || !isRecord(candidate)) {
-      throw new IncompleteError("An omitted review row lacks verified unchanged evidence.");
-    }
-    const image = imageById.get(reference.image_id);
-    // Submit stores no row for a change of zero pixels with an equal size.
-    const unchanged =
-      local.outcome === "unchanged" ||
+function listedReviewRow({
+  evidence,
+  imageById,
+  capture,
+  comparisonId,
+}: ListedReviewRowParams): ReviewRow | null {
+  const reference = evidence.referenceByIdentity.get(identityKey(capture));
+  const local = capture.metadata.localResult;
+  const candidate = capture.metadata.observedImage;
+  if (!isRecord(local) || !isRecord(candidate)) return null;
+  const image = reference && imageById.get(reference.image_id);
+  if (reference && !image) return null;
+  // Submit stores no row for a change of zero pixels with an equal size.
+  const unchanged =
+    image !== undefined &&
+    (local.outcome === "unchanged" ||
       (local.outcome === "changed" &&
         local.changedPixels === 0 &&
         local.ratio === 0 &&
         !local.maskImageId &&
         local.maskExpected !== true &&
-        image !== undefined &&
         image.width === candidate.width &&
-        image.height === candidate.height);
-    if (!unchanged || !image) {
+        image.height === candidate.height));
+  const outcome = unchanged ? "unchanged" : "changed";
+  return {
+    id: `${comparisonId}:${capture.id}`,
+    comparison_id: comparisonId,
+    item_key: capture.itemKey,
+    variant_key: capture.variantKey,
+    ordinal: capture.ordinal,
+    reference_capture_id: reference?.id ?? null,
+    candidate_capture_id: capture.id,
+    tuple_json: JSON.stringify({
+      projectId: evidence.projectId,
+      itemKey: capture.itemKey,
+      variantKey: capture.variantKey,
+      referenceDigest: image?.digest ?? null,
+      candidateDigest: candidate.digest,
+      referenceProfileDigest: reference?.rendering_digest ?? null,
+      candidateProfileDigest: capture.renderingProfileDigest,
+      comparisonPolicyDigest: capture.metadata.comparisonDigest,
+    }),
+    outcome,
+    result_json: JSON.stringify({ ...local, outcome }),
+    decision_revision: 0,
+    decision_id: null,
+    source_decision_id: null,
+  };
+}
+
+interface UnchangedReviewRowsParams {
+  evidence: ReviewPageEvidence;
+  captures: InventoryCapture[];
+  comparisonId: string;
+  /** The identities with a stored row. `null` for a run whose rows are released. */
+  stored: ReadonlySet<string> | null;
+}
+
+/**
+ * The review rows of the unchanged captures of one page. A capture with a
+ * stored row is left out, because the first response of the run has it. Each
+ * other capture must be unchanged: a capture with a change and no stored row
+ * would be on no page, so the request fails. The first response of a run whose
+ * rows are released has each change from the capture list.
+ */
+export function unchangedReviewRows({
+  evidence,
+  captures,
+  comparisonId,
+  stored,
+}: UnchangedReviewRowsParams): ReviewRow[] {
+  const imageById = new Map(evidence.images.map((image) => [image.id, image]));
+  const rows: ReviewRow[] = [];
+  for (const capture of captures) {
+    if (stored?.has(identityKey(capture))) continue;
+    const row = listedReviewRow({ evidence, imageById, capture, comparisonId });
+    if (!row) {
+      throw new IncompleteError("An omitted review row lacks verified unchanged evidence.");
+    }
+    if (row.outcome === "unchanged") {
+      rows.push(row);
+      continue;
+    }
+    if (stored) {
       throw new IncompleteError("A changed capture is missing its persisted review row.");
     }
+  }
+  return rows;
+}
+
+/**
+ * The review rows of the changed, added, and removed captures of a run whose
+ * rows are released, from its capture list and the list of its baseline.
+ */
+export function releasedReviewRows(
+  evidence: NonNullable<Awaited<ReturnType<typeof readReviewInventory>>>,
+  comparisonId: string,
+): ReviewRow[] {
+  const { inventory, images, references, referenceByIdentity, candidateByIdentity } = evidence;
+  const page = {
+    projectId: inventory.projectId,
+    images,
+    referenceByIdentity,
+    candidateByIdentity,
+  };
+  const imageById = new Map(images.map((image) => [image.id, image]));
+  const rows: ReviewRow[] = [];
+  let ordinal = 0;
+  for (const capture of inventory.captures) {
+    ordinal = Math.max(ordinal, capture.ordinal);
+    const row = listedReviewRow({ evidence: page, imageById, capture, comparisonId });
+    if (!row) {
+      throw new IncompleteError("The capture list lacks the result of a released review row.");
+    }
+    if (row.outcome === "changed") {
+      rows.push(row);
+    }
+  }
+  for (const reference of references) {
+    const identity = { itemKey: reference.item_key, variantKey: reference.variant_key };
+    if (candidateByIdentity.has(identityKey(identity))) continue;
+    const image = imageById.get(reference.image_id);
+    if (!image) {
+      throw new IncompleteError("The capture list lacks the image of a removed capture.");
+    }
+    ordinal += 1;
     rows.push({
-      id: `${comparisonId}:${capture.id}`,
+      id: `${comparisonId}:removed:${reference.id}`,
       comparison_id: comparisonId,
-      item_key: capture.itemKey,
-      variant_key: capture.variantKey,
-      ordinal: capture.ordinal,
+      item_key: reference.item_key,
+      variant_key: reference.variant_key,
+      ordinal,
       reference_capture_id: reference.id,
-      candidate_capture_id: capture.id,
+      candidate_capture_id: null,
       tuple_json: JSON.stringify({
-        projectId: evidence.projectId,
-        itemKey: capture.itemKey,
-        variantKey: capture.variantKey,
+        projectId: inventory.projectId,
+        ...identity,
         referenceDigest: image.digest,
-        candidateDigest: candidate.digest,
+        candidateDigest: null,
         referenceProfileDigest: reference.rendering_digest,
-        candidateProfileDigest: capture.renderingProfileDigest,
-        comparisonPolicyDigest: capture.metadata.comparisonDigest,
+        candidateProfileDigest: null,
       }),
-      outcome: "unchanged",
-      result_json: JSON.stringify({ ...local, outcome: "unchanged" }),
+      outcome: "changed",
+      result_json: null,
       decision_revision: 0,
       decision_id: null,
       source_decision_id: null,
     });
   }
-  return rows;
+  return rows.sort((first, second) => first.ordinal - second.ordinal);
 }

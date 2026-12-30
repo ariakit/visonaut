@@ -740,7 +740,9 @@ describe("trusted local Submit", () => {
     // Each count is the count of `main` before the column. One statement writes
     // the 6 review rows, and D1 counts 29 written rows for them with the indexes.
     expect(rowWrites.map((cost) => cost.rows_written)).toEqual([29]);
-    expect(costs.totals().rows_written).toBe(142);
+    // The run gets 2 automatic approvals, and the index of `decision_id` in
+    // `visonaut_reservations` adds one written row for each.
+    expect(costs.totals().rows_written).toBe(144);
     const stored = await nativeDatabase
       .prepare(
         "SELECT item_key,reference_json FROM visonaut_comparison_rows WHERE comparison_id=? ORDER BY item_key",
