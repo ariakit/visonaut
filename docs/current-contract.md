@@ -135,7 +135,7 @@ Review error: Reference: request UUID. [Retry same command]
 
 D15 puts the shared numeric values in [typed defaults](../apps/web/src/runtime-defaults.ts). Its [old/new value comparison](history/evidence/issue-204-d15-runtime-defaults.json) preserves the original change. Later W06/W08 removals retire only obsolete export and comparison-execution fields. PR #230 production readback verifies the remaining 15 defaults with empty override objects; the [completion record](history/evidence/issue-204-completion.md) states the preview and custom-configuration limits. D13 failure references shipped separately in PR #211.
 
-`VISONAUT_API_LIMITS` and `VISONAUT_OPERATIONS_BUDGET` remain JSON strings at their existing read paths. The committed Wrangler values are `{}`. A missing binding or `{}` selects the defaults. Partial overrides change only known fields, and complete objects for the remaining fields still work. Decimal-string values remain supported. Malformed objects, unknown fields, nonpositive or unsafe integers, and values outside the existing image, page, or capacity bounds fail before use. Validation runs after the merge. Current source rejects the retired `comparisonMaxAttempts`, `maximumExportEntries`, and `maximumMetadataBytes` fields. Check selected live overrides before deployment. Older deployed versions keep their recorded configuration contract until their selected update; the dated D15 value comparison remains unchanged.
+`VISONAUT_API_LIMITS` and `VISONAUT_OPERATIONS_BUDGET` remain JSON strings at their existing read paths. The committed Wrangler values are `{}`, except that `VISONAUT_API_LIMITS` in production raises the database warning from 1.5 GiB to 3 GiB and the database limit for new runs from 2 GiB to 4 GiB. A missing binding or `{}` selects the defaults. Partial overrides change only known fields, and complete objects for the remaining fields still work. Decimal-string values remain supported. Malformed objects, unknown fields, nonpositive or unsafe integers, and values outside the existing image, page, or capacity bounds fail before use. Validation runs after the merge. Current source rejects the retired `comparisonMaxAttempts`, `maximumExportEntries`, and `maximumMetadataBytes` fields. Check selected live overrides before deployment. Older deployed versions keep their recorded configuration contract until their selected update; the dated D15 value comparison remains unchanged.
 
 For example, this operations override changes the task count for each step to 10 and keeps every other default:
 
@@ -143,7 +143,7 @@ For example, this operations override changes the task count for each step to 10
 { "tasksPerStep": 10 }
 ```
 
-Keep incident overrides in the existing deployment configuration. A future deployment must reconcile live values before applying the committed `{}` values. D15 does not authorize a deployment or remove an override path.
+Keep incident overrides in the existing deployment configuration. A future deployment must reconcile live values before applying the committed values. D15 does not authorize a deployment or remove an override path.
 
 ## Comparison settings and rendering identity
 

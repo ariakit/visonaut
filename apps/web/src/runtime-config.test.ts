@@ -98,15 +98,21 @@ describe("runtime numeric configuration", () => {
       expect(() => operationsBudget(env)).toThrow(name);
     },
   );
-  it.each([undefined, "production"])(
-    "preserves remaining numeric bounds in Wrangler environment %s",
-    (environment) => {
+  it.each([
+    { environment: undefined, limits: {} },
+    {
+      environment: "production",
+      limits: { databaseWarningBytes: 3221225472, databaseAdmissionBytes: 4294967296 },
+    },
+  ])(
+    "preserves remaining numeric bounds in Wrangler environment $environment",
+    ({ environment, limits }) => {
       const configuration = unstable_readConfig({ config: configurationPath, env: environment });
       const env = configurationEnv({
         VISONAUT_API_LIMITS: configuration.vars.VISONAUT_API_LIMITS,
         VISONAUT_OPERATIONS_BUDGET: configuration.vars.VISONAUT_OPERATIONS_BUDGET,
       });
-      expect(resolvedApiLimits(env)).toEqual(previousApiLimits);
+      expect(resolvedApiLimits(env)).toEqual({ ...previousApiLimits, ...limits });
       expect(operationsBudget(env)).toEqual(previousOperationsBudget);
     },
   );
