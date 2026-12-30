@@ -67,7 +67,9 @@
         "VISONAUT_PROJECT_ID": "ariakit",
         "VISONAUT_WORKFLOW_OWNED": "{\"callerWorkflowPath\":\".github/workflows/ci.yml\",\"reusableWorkflowPath\":\".github/workflows/app.yml\",\"submitJobName\":\"App / Visual Submit\",\"captureJobName\":\"App / Visual Capture ({shard})\"}",
         "VISONAUT_ALLOW_MAIN_DISPATCH": "false",
-        "VISONAUT_API_LIMITS": "{}",
+        // Warn at 3 GiB and pause new runs at 4 GiB, because the database is near
+        // the default limit of 2 GiB. D1 stops at 10 GB.
+        "VISONAUT_API_LIMITS": "{\"databaseWarningBytes\":3221225472,\"databaseAdmissionBytes\":4294967296}",
         "VISONAUT_OPERATIONS_BUDGET": "{}",
         "VISONAUT_STATUS_CREATOR_ID": "332309535",
       },
