@@ -4,7 +4,7 @@ import {
   releaseReviewRows,
   reviewRowsCandidateSql,
 } from "@visonaut/service";
-import { recordEvent, resolveEvents } from "./common.ts";
+import { recordEvent } from "./common.ts";
 import { noteCause } from "./failure.ts";
 import type { OperationReport, OperationsContext } from "./types.ts";
 
@@ -28,6 +28,24 @@ async function saveWalk(context: OperationsContext, walk: Walk) {
       "INSERT INTO operations_cursors(id,value) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value",
     )
     .bind(cursorId, JSON.stringify(walk))
+    .run();
+}
+
+const failureAlert = { kind: "review-row-retention", code: "release-failed" } as const;
+
+/**
+ * Close the failure alerts of the runs that this pass deferred with no error,
+ * and of each run with no row left. Such a run is no candidate again, so an
+ * update that failed in an earlier pass has no other retry.
+ */
+async function resolveFailureAlerts(context: OperationsContext, deferred: string[]) {
+  await context.database
+    .prepare(
+      `UPDATE operations_events SET resolved_at=? WHERE kind=? AND code=? AND resolved_at IS NULL
+        AND (subject_id IN (SELECT value FROM json_each(?)) OR EXISTS(SELECT 1 FROM visonaut_runs run
+          WHERE run.id=operations_events.subject_id AND run.review_rows_state='deleted'))`,
+    )
+    .bind(context.now(), failureAlert.kind, failureAlert.code, JSON.stringify(deferred))
     .run();
 }
 
@@ -80,24 +98,19 @@ export async function releaseClosedReviewRows(
         report.hasMore = true;
         break;
       }
-      await resolveEvents(database, "review-row-retention", run.id, context.now());
       report.completed.push(run.id);
     } catch (error) {
       if (error instanceof ConflictError) {
         report.deferred.push(run.id);
       } else {
         noteCause(report, error);
-        await recordEvent(database, {
-          kind: "review-row-retention",
-          subject: run.id,
-          code: "release-failed",
-          now: context.now(),
-        });
+        await recordEvent(database, { ...failureAlert, subject: run.id, now: context.now() });
         report.attention.push(run.id);
       }
     }
     position = { createdAt: run.created_at, id: run.id };
   }
+  await resolveFailureAlerts(context, report.deferred);
   report.hasMore ||= runs.length === budget.tasksPerStep;
   if (!report.hasMore) {
     await saveWalk(context, { nextAt: context.now() + walkIntervalMs });

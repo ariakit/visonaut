@@ -31,12 +31,16 @@ const passedOnSql = `EXISTS(SELECT 1 FROM visonaut_lineage lineage
 /**
  * An identity gets one automatic approval in a lineage and in the runs that
  * have this run as an ancestor. The identity history of `main` also stops a
- * second introduction, so after the end of the lineage only a removal needs
- * its reservation. The checks of the lineage are outside the reservations,
+ * second introduction, but `main` has no history of a screenshot that none of
+ * its runs compared. The checks of the lineage are outside the reservations,
  * because each one can read many runs.
  */
 const reservedSql = `((${openLineageSql} AND EXISTS(${reservationsSql}))
-  OR (${passedOnSql} AND EXISTS(${reservationsSql} AND reservation.kind='removal')))`;
+  OR (${passedOnSql} AND EXISTS(${reservationsSql} AND (reservation.kind='removal'
+    OR NOT EXISTS(SELECT 1 FROM visonaut_identity_history history
+      WHERE history.project_id=reservation.project_id AND history.lineage_key='main'
+        AND history.item_key=reservation.item_key
+        AND history.variant_key=reservation.variant_key)))))`;
 
 /** A copy in another run names its source with a foreign key. */
 const copiedSql = `EXISTS(SELECT 1 FROM ${runDecisionsSql}
@@ -47,25 +51,16 @@ const copiedSql = `EXISTS(SELECT 1 FROM ${runDecisionsSql}
 
 /**
  * A Reject stops the copy of an approval of the same images (D-OPS-06). So it
- * stays while another run keeps such an approval and the lineage can get a new
- * run: without the Reject, that run would copy the approval, and no person
- * would see the change. The two runs can wait for each other, because the run
- * of the Reject can have other copies from the run of the approval. The end of
- * the lineage releases both.
+ * stays while a later run can read it, in the same lineage or as a descendant:
+ * without the Reject, that run could copy an approval, and no person would see
+ * the change. The approval can also come after the release, so this rule does
+ * not look for one.
  * https://github.com/ariakit/visonaut/issues/276#issuecomment-6209963921
  */
-const rejectionInForceSql = `EXISTS(SELECT 1 FROM ${runDecisionsSql}
-  CROSS JOIN visonaut_decisions approval
-    ON json_extract(approval.tuple_json,'$.referenceDigest') IS json_extract(decision.tuple_json,'$.referenceDigest')
-    AND json_extract(approval.tuple_json,'$.candidateDigest') IS json_extract(decision.tuple_json,'$.candidateDigest')
-    AND approval.revoked=0 AND approval.verdict='approved'
-  CROSS JOIN visonaut_comparison_rows approved_row ON approved_row.id=approval.row_id
-  CROSS JOIN visonaut_comparisons approved_comparison ON approved_comparison.id=approved_row.comparison_id
-  CROSS JOIN visonaut_runs approved_run ON approved_run.id=approved_comparison.run_id
-  WHERE comparison.run_id=run.id AND row.decision_id=decision.id
-    AND decision.verdict='rejected' AND decision.revoked=0
-    AND approved_run.id!=run.id AND approved_run.review_rows_state IS NULL
-    AND ${openLineageSql})`;
+const rejectionInForceSql = `(EXISTS(SELECT 1 FROM ${runDecisionsSql}
+    WHERE comparison.run_id=run.id AND row.decision_id=decision.id
+      AND decision.verdict='rejected' AND decision.revoked=0)
+  AND (${openLineageSql} OR ${passedOnSql}))`;
 
 /**
  * A closed run whose references the retention steps released, and that is not
@@ -82,14 +77,17 @@ export const reviewRowsCandidateSql = `run.active=0 AND run.detail_archived=1 AN
     JOIN visonaut_snapshots snapshot ON snapshot.id=project.snapshot_id
     WHERE snapshot.run_id=run.id)`;
 
-/** No later run needs the rows of the run. */
+/**
+ * No later run needs the rows of the run. The capture list has the changes
+ * against the baseline of the run only, so a historical comparison, which can
+ * have another baseline, needs its stored rows.
+ */
 const releasableSql = `EXISTS(SELECT 1 FROM visonaut_runs run
   WHERE run.id=? AND run.review_rows_state IS NULL AND ${reviewRowsCandidateSql}
     AND NOT EXISTS(SELECT 1 FROM work_retention_pins pin WHERE pin.run_id=run.id
       AND pin.reason IN ('manual','review','command','recovery','promotion'))
     AND NOT EXISTS(SELECT 1 FROM visonaut_comparisons comparison
-      WHERE comparison.run_id=run.id AND comparison.purpose='historical'
-        AND comparison.state='comparing')
+      WHERE comparison.run_id=run.id AND comparison.purpose='historical')
     AND NOT ${copiedSql} AND NOT ${reservedSql} AND NOT ${rejectionInForceSql})`;
 
 interface ReleaseReviewRowsParams {

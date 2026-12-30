@@ -557,14 +557,21 @@ export async function reviewCapturePage(
   const { evidence, captures, page, pages } = read;
   // The identities of the stored rows: a capture of the page with a change
   // must have one. The rows grow with the changes of the run, not its captures.
-  const [policies, identities] = await context.database.batch([
+  // The release can start after the read of the run, so its state comes from
+  // the batch of the identities.
+  const [policies, identities, states] = await context.database.batch([
     context.database
       .prepare("SELECT policy_json FROM visonaut_policies WHERE digest = ?")
       .bind(comparison.policy_digest),
     context.database
       .prepare("SELECT item_key, variant_key FROM visonaut_comparison_rows WHERE comparison_id = ?")
       .bind(comparison.id),
+    context.database
+      .prepare("SELECT review_rows_state FROM visonaut_runs WHERE id = ?")
+      .bind(run.id),
   ]);
+  const released =
+    batchRows<Pick<RunRow, "review_rows_state">>(states)[0]?.review_rows_state != null;
   const policy = batchRows<{ policy_json: string }>(policies)[0];
   const stored = new Set(
     batchRows<{ item_key: string; variant_key: string }>(identities).map((row) =>
@@ -576,7 +583,7 @@ export async function reviewCapturePage(
       evidence,
       captures,
       comparisonId: comparison.id,
-      stored: run.review_rows_state == null ? stored : null,
+      stored: released ? null : stored,
     }),
     // Each capture and each baseline of a page comes from the capture lists.
     captures: new Map(),
@@ -739,7 +746,9 @@ export async function reviewModel(
     run.inventory_key && (archive || storedRows.some(lacksStoredBaseline))
       ? await readReviewInventory(context, run)
       : null;
-  const decisionsDeleted = Boolean(archive) && run.review_rows_state != null;
+  // The release can start after the first read of the run, so the state comes
+  // from the batch that read the rows.
+  const decisionsDeleted = savedRun?.review_rows_state != null;
   // The capture list still has each change. An imported baseline compared
   // nothing, so its list has no change.
   const rows =

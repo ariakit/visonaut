@@ -105,14 +105,14 @@ On 2026-10-06 and 2026-10-07, the maintainer settled [70 decisions of the Visona
 
 D-SCALE-03 is in force. The closed summary of a run copies no comparison row and no decision, and the scheduled pass deletes the copies of earlier summaries, at most 1,000 rows of each copy table in one pass. After the 30-day window, the scheduled pass deletes the comparison rows and the decisions of a closed run (#543), at most 1,000 comparison rows in one pass, and writes no copy. The run row, its three review counts, and its capture pages stay. The page of a released run shows its counts and each change of its capture list, and no decision of a single variant. Until its release, the page shows the rows and the decisions that D1 still keeps.
 
-A closed run keeps its rows while it is the baseline, or while one of these four things needs them:
+A closed run keeps its rows while it is the baseline or has a historical comparison, or while one of these four things needs them:
 
 - A decision of another run is a copy of one of its decisions.
 - A reservation of an automatic approval names one of its decisions, and the lineage can get a new run.
-- A reservation of an automatically approved removal names one of its decisions, and a run of another lineage has the run as an ancestor, for example after the merge of its pull request. So a second removal of the same screenshot still needs a person. These rows stay with no end.
-- It has a current Reject, another run keeps an approval of the same images, and the lineage can get a new run.
+- A reservation of an automatic approval names one of its decisions, and a run of another lineage has the run as an ancestor, for example after the merge of its pull request. This rule covers each removal, and each new screenshot that no run of `main` compared. So a second removal, or a second introduction, still needs a person.
+- It has a current Reject, and the lineage can get a new run or a run of another lineage has the run as an ancestor.
 
-The lineage `main` can always get a new run. A pull request can get one until its newest run closed because the pull request closed. A pull request that closes with no open run counts as open, so its rows can stay. A pull request that opens again after the release starts with no earlier decision: it can get a second automatic approval of a removal, also of one that a reviewer rejected. The pass looks at the kept runs again one time each day.
+After a merge, the rows of the last two rules can stay with no end. The lineage `main` can always get a new run. A pull request can get one until its newest run closed because the pull request closed. A pull request that closes with no open run counts as open, so its rows can stay. A pull request that opens again after the release starts with no earlier decision: it can get a second automatic approval of a removal, also of one that a reviewer rejected. The pass looks at the kept runs again one time each day.
 
 ## Product export endpoint retirement
 

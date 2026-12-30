@@ -608,7 +608,7 @@ describe("trusted local Submit", () => {
         statements: costs.costs.length,
         roundTrips: costs.roundTrips(),
         rowsWritten: costs.totals().rows_written,
-      }).toEqual({ statements: 5, roundTrips: 4, rowsWritten: 0 });
+      }).toEqual({ statements: 6, roundTrips: 4, rowsWritten: 0 });
       // The 4 changed captures are in the first page, and the answer leaves them out.
       expect(first).toMatchObject({ page: 0, pages: 2 });
       expect(first.items.map((item) => item.key)).toEqual(unchanged(ordered.slice(0, 2_000)));

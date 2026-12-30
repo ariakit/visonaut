@@ -8,6 +8,7 @@ import { measureD1 } from "../api/test-d1-costs.ts";
 import { parseCapturePage, parseReviewModel } from "../review/client.ts";
 import { getRunProgress } from "../review/run-words.ts";
 import { operationsBudgetDefaults } from "../runtime-defaults.ts";
+import { recordEvent } from "./common.ts";
 import { runOperations } from "./index.ts";
 import { releaseClosedReviewRows } from "./review-row-retention.ts";
 import { context, inventoryRun, TestDatabase } from "./test-fixtures.ts";
@@ -234,6 +235,76 @@ describe("the release of the review rows", () => {
     expect(
       await releaseReviewRows(fixture.context.database, { runId: "closed", now, limit: 100 }),
     ).toEqual({ deleted: 4, complete: true });
+  });
+
+  it("shows each change when the release starts during a read of the page", async () => {
+    using database = new TestDatabase();
+    const fixture = productionFixture(database);
+    await closedPullRequest(fixture);
+    fixture.state.time += closedRunRetentionMs + day;
+    using _step = vi
+      .spyOn(await import("./review-row-retention.ts"), "releaseClosedReviewRows")
+      .mockResolvedValue({ completed: [], deferred: [], attention: [], hasMore: false });
+    await runUntilIdle(fixture);
+    const api = reviewContext(fixture);
+    // Both reads get the run row first, and then the rows in one batch.
+    const releaseBeforeBatch = () => {
+      database.beforeBatch = () =>
+        database.connection.exec(`PRAGMA foreign_keys=OFF;
+          UPDATE visonaut_runs SET review_rows_state='deleting' WHERE id='closed';
+          DELETE FROM visonaut_comparison_rows WHERE comparison_id='comparison-closed'
+            AND item_key='a'; PRAGMA foreign_keys=ON;`);
+    };
+    releaseBeforeBatch();
+    const model = parseReviewModel(await reviewModel(api, "closed"));
+    expect(model.decisionsDeleted).toBe(true);
+    expect(model.items.map((item) => item.key).sort()).toEqual(["a", "b", "c", "new", "old"]);
+    database.connection.exec("UPDATE visonaut_runs SET review_rows_state=NULL WHERE id='closed'");
+    releaseBeforeBatch();
+    const page = parseCapturePage(await reviewCapturePage(api, "closed", { page: 0 }));
+    expect(page.items.map((item) => item.key)).toEqual(["same"]);
+  });
+
+  it("keeps the rows of a run with a historical comparison", async () => {
+    using database = new TestDatabase();
+    const fixture = productionFixture(database);
+    await closedPullRequest(fixture);
+    database.connection.exec(`INSERT INTO visonaut_comparisons
+      (id,run_id,baseline_revision,policy_digest,ordinal,state,purpose,created_at)
+      SELECT 'historical',run_id,baseline_revision,policy_digest,ordinal+1,'ready','historical',1
+      FROM visonaut_comparisons WHERE id='comparison-closed'`);
+    fixture.state.time += closedRunRetentionMs + day;
+    await runUntilIdle(fixture);
+    expect(await stored(fixture, "closed")).toEqual({ state: null, rows: 5, decisions: 4 });
+  });
+
+  it("closes the failure alert of a released run and of a run that keeps its rows", async () => {
+    using database = new TestDatabase();
+    const fixture = productionFixture(database);
+    const service = await closedPullRequest(fixture);
+    // The pull request of this run stays open, and "new" has a reservation.
+    await inventoryRun(fixture.context, {
+      id: "kept",
+      kind: "pull_request",
+      items: { a: "a", b: "b", c: "c", old: "old", same: "same", new: "kept" },
+    });
+    await service.retireRun({ runId: "kept", now: fixture.state.time });
+    fixture.state.time += closedRunRetentionMs + day;
+    await runUntilIdle(fixture);
+    expect(await stored(fixture, "closed")).toMatchObject({ state: "deleted" });
+    // The update that closes an alert can fail after the deletion.
+    const alert = { kind: "review-row-retention", code: "release-failed" } as const;
+    const now = fixture.state.time;
+    await recordEvent(fixture.context.database, { ...alert, subject: "closed", now });
+    await recordEvent(fixture.context.database, { ...alert, subject: "kept", now });
+    await recordEvent(fixture.context.database, { ...alert, subject: "other", now });
+    fixture.state.time += day;
+    expect(await releaseClosedReviewRows(fixture.context)).toMatchObject({ deferred: ["kept"] });
+    expect(
+      database.connection
+        .prepare("SELECT subject_id FROM operations_events WHERE resolved_at IS NULL")
+        .all(),
+    ).toEqual([{ subject_id: "other" }]);
   });
 
   it("releases a run that closed during its comparison", async () => {

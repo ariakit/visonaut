@@ -241,7 +241,7 @@ describe("the second request of a run page, for a run in pages", () => {
       reviewCapturePage(api, "open", { itemKey: itemKey(2_000), variantKey: "light" }),
     );
     expect({ statements: linkReads.statements.length, roundTrips: linkReads.roundTrips }).toEqual({
-      statements: 5,
+      statements: 6,
       roundTrips: 4,
     });
 
@@ -252,6 +252,8 @@ describe("the second request of a run page, for a run in pages", () => {
       "visonaut_comparison_rows",
       "visonaut_comparisons",
       "visonaut_policies",
+      // The run row, and its release state in the batch of the comparison rows.
+      "visonaut_runs",
       "visonaut_runs",
       "visonaut_snapshots",
     ]);
@@ -264,7 +266,7 @@ describe("the second request of a run page, for a run in pages", () => {
       page1: { reads: second.keys.length, bytes: storedBytes(fixture, second.keys) },
       completeLists: { reads: linked.keys.length, bytes: storedBytes(fixture, linked.keys) },
     }).toEqual({
-      statements: 5,
+      statements: 6,
       roundTrips: 4,
       page0: { reads: 4, bytes: 669_557 },
       page1: { reads: 5, bytes: 395_677 },
