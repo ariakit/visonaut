@@ -688,14 +688,17 @@ export async function reconcileStatus(database: Database, params: ReconcileStatu
       state: string;
     }>();
   // Attention has a separate page so blocked checks cannot starve ready work.
+  // The eligibility can read many rows for each check. CASE makes SQLite test
+  // the state first, so only the few checks with such a state pay for it.
+  // CROSS JOIN keeps the walk by check ID, which stops at the limit.
   const attention = await database
     .prepare(`
     SELECT checks.id, checks.desired_revision, checks.lease_token,
       checks.lease_revision, checks.ambiguous, outbox.state
-    FROM work_checks AS checks JOIN work_status_outbox AS outbox
+    FROM work_checks AS checks CROSS JOIN work_status_outbox AS outbox
       ON outbox.check_id = checks.id AND outbox.revision = checks.desired_revision
-    WHERE (checks.ambiguous = 1 OR outbox.state = 'dead') AND checks.id > ?
-      AND (${params.eligibleCheckSql ?? "1"})
+    WHERE checks.id > ? AND CASE WHEN checks.ambiguous = 1 OR outbox.state = 'dead'
+      THEN (${params.eligibleCheckSql ?? "1"}) ELSE 0 END
     ORDER BY checks.id LIMIT ?
   `)
     .bind(params.attentionAfterId ?? "", params.limit)
