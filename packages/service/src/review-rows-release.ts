@@ -73,9 +73,8 @@ export const reviewRowsCandidateSql = `run.active=0 AND run.detail_archived=1 AN
   AND (run.inventory_key IS NOT NULL OR run.comparison_id IS NULL)
   AND EXISTS(SELECT 1 FROM work_retained_runs retained
     WHERE retained.id=run.id AND retained.references_released_at IS NOT NULL)
-  AND NOT EXISTS(SELECT 1 FROM visonaut_projects project
-    JOIN visonaut_snapshots snapshot ON snapshot.id=project.snapshot_id
-    WHERE snapshot.run_id=run.id)`;
+  AND run.id NOT IN (SELECT snapshot.run_id FROM visonaut_projects project
+    CROSS JOIN visonaut_snapshots snapshot ON snapshot.id=project.snapshot_id)`;
 
 /**
  * No later run needs the rows of the run. The capture list has the changes

@@ -1,9 +1,10 @@
-import { statusRunEligibleSql } from "@visonaut/service";
+import { reconcileStatus, reviewRowsCandidateSql, statusRunEligibleSql } from "@visonaut/service";
 import { exportPKCS8, generateKeyPair } from "jose";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { applyTestMigrations } from "../../../../tooling/test-migrations.ts";
 import { measureD1 } from "../api/test-d1-costs.ts";
+import { obsoleteCheckDeliverySql } from "./check-state.ts";
 import { recoverGitHubDeliveries } from "./github-deliveries.ts";
 import { resolveSupersededStagedAlerts } from "./staged-alerts.ts";
 import { context, TestDatabase } from "./test-fixtures.ts";
@@ -244,4 +245,104 @@ it("reads the runs of the project only for a staged alert of a closed run with a
   const deleted = await measure();
   expect(deleted.rows_written).toBe(1);
   expect(deleted.rows_read).toBeLessThan(live.rows_read - 300);
+});
+
+it("reads each settled check a fixed number of times to find the checks that need attention", async () => {
+  // Each check has a pre-run row of one commit, so the eligibility of one
+  // check reads the rows of the others.
+  const addChecks = async (prefix: string, count: number) => {
+    await run(`${numbers(count)} INSERT INTO work_checks(id,desired_revision)
+      SELECT '${prefix}-'||i,2 FROM n`);
+    await run(`${numbers(count)} INSERT INTO work_status_outbox
+      (check_id,revision,run_id,attempt,comparison_revision,source_revision,conclusion,details_url,
+        state,max_attempts,available_at)
+      SELECT '${prefix}-'||i,2,'run-4',1,1,1,'success','https://example.com','complete',5,1 FROM n`);
+    await run(`${numbers(count)} INSERT INTO pre_run_checks
+      (external_id,repository_id,kind,ref,docs_only,source_sha,base_sha,tested_sha,generation,state,
+        check_id,check_head_sha,created_at,updated_at)
+      SELECT '${prefix}-'||i,'123','merge_group','ref',0,'sha','sha','${prefix}-'||i,1,'active',
+        '${prefix}-'||i,'one-commit',i,1 FROM n`);
+  };
+  const reconcile = async (attentionAfterId?: string, limit = 25) => {
+    const measured = measureD1(database);
+    const checks = await reconcileStatus(measured.database, {
+      now: 1000,
+      limit,
+      attentionAfterId,
+      eligibleCheckSql: `NOT ${obsoleteCheckDeliverySql("checks.id")}`,
+    });
+    return { ids: checks.map((check) => check.id), rowsRead: measured.totals().rows_read };
+  };
+  await addChecks("settled", 100);
+  const few = await reconcile();
+  await addChecks("more", 400);
+  const many = await reconcile();
+  expect(few.ids).toEqual([]);
+  expect(many.ids).toEqual([]);
+  // The two reads of expired leases, and the read of the check and its update.
+  expect(many.rowsRead - few.rowsRead).toBe(4 * 400);
+
+  const addAttention = (
+    id: string,
+    { ambiguous = 0, revision = 2, state = "dead", runId = "run-4" },
+  ) =>
+    database.batch([
+      database.prepare(`INSERT INTO work_checks(id,desired_revision,ambiguous,request_started,
+        lease_token,lease_revision,lease_until)
+        VALUES('${id}',2,${ambiguous},${ambiguous},${ambiguous ? "'token',2,1" : "NULL,NULL,NULL"})`),
+      database.prepare(`INSERT INTO work_status_outbox
+        (check_id,revision,run_id,attempt,comparison_revision,source_revision,conclusion,details_url,
+          state,max_attempts,available_at)
+        VALUES('${id}',${revision},'${runId}',1,1,1,'success','https://example.com','${state}',5,1)`),
+    ]);
+  await addAttention("a-dead", {});
+  await addAttention("n-locked", { ambiguous: 1, state: "sending" });
+  // Both reasons apply, and the check has one row in the result.
+  await addAttention("p-locked-dead", { ambiguous: 1 });
+  await addAttention("z-dead", {});
+  // The newest update of this check is not the dead one.
+  await addAttention("b-old-dead", { revision: 1 });
+  await run(`INSERT INTO work_status_outbox
+    (check_id,revision,run_id,attempt,comparison_revision,source_revision,conclusion,details_url,
+      state,max_attempts,available_at)
+    VALUES('b-old-dead',2,'run-4',1,1,1,'success','https://example.com','pending',5,2000)`);
+  // Its run is closed, so its dead update is obsolete.
+  await addAttention("c-obsolete", { runId: "run-3" });
+  expect((await reconcile()).ids).toEqual(["a-dead", "n-locked", "p-locked-dead", "z-dead"]);
+  expect((await reconcile(undefined, 2)).ids).toEqual(["a-dead", "n-locked"]);
+  expect((await reconcile("n-locked", 2)).ids).toEqual(["p-locked-dead", "z-dead"]);
+  expect((await reconcile("z-dead", 2)).ids).toEqual([]);
+
+  // A page stops at its limit, so more dead checks after it cost nothing.
+  const page = await reconcile(undefined, 2);
+  for (let index = 0; index < 20; index++) {
+    await addAttention(`zz-dead-${index}`, {});
+  }
+  const longerPage = await reconcile(undefined, 2);
+  expect(longerPage.ids).toEqual(page.ids);
+  // The two reads of expired leases only.
+  expect(longerPage.rowsRead - page.rowsRead).toBe(2 * 20);
+});
+
+it("reads the snapshots once to find the runs whose review rows can go", async () => {
+  // Of the closed runs of both projects, run-9 and run-13 are a baseline.
+  await run(`UPDATE visonaut_runs SET detail_archived=1,review_pending=0,review_rejected=0,
+    review_approved=0 WHERE active=0`);
+  await run(`INSERT INTO work_retained_runs(id,object_prefix,closed_at,references_released_at)
+    SELECT id,'prefix/'||id,1,1 FROM visonaut_runs WHERE active=0`);
+  const measured = measureD1(database);
+  const candidates = await measured.database
+    .prepare(`SELECT run.id FROM visonaut_runs run WHERE ${reviewRowsCandidateSql}`)
+    .bind(1)
+    .all<{ id: string }>();
+  measured.report("review-row-candidates");
+  const ids = candidates.results.map((row) => row.id);
+  const closed = await database
+    .prepare("SELECT id FROM visonaut_runs WHERE active=0 AND id NOT IN ('run-9','run-13')")
+    .all<{ id: string }>();
+  expect(ids).toHaveLength(597);
+  expect(ids.toSorted()).toEqual(closed.results.map((row) => row.id).toSorted());
+  // One read of each run and of its retention row, and one of each project
+  // and its snapshot.
+  expect(measured.totals().rows_read).toBeLessThan(2000);
 });
