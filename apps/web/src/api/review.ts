@@ -136,7 +136,10 @@ function batchRows<T>(result: { results?: unknown[] } | undefined): T[] {
 }
 
 async function projectRun(context: PrivateContext, runId: string) {
-  const run = await context.service.run(runId);
+  return requireProjectRun(context, await context.service.run(runId));
+}
+
+function requireProjectRun(context: PrivateContext, run: RunRow) {
   if (run.project_id !== context.configuration.projectId) {
     throw new SecurityError("not_found", 404, "The run was not found.");
   }
@@ -205,7 +208,7 @@ export async function reviewPollState(
 }
 
 /**
- * The three review counts of a closed run: the counts that its closed summary
+ * The three review counts of a closed run: the counts that the operations pass
  * stored, or else the counts of its rows.
  */
 async function closedRunCounts(database: Database, run: RunRow): Promise<ReviewCounts> {
@@ -926,6 +929,31 @@ async function requireSameReviewer(request: Request, context: PrivateContext) {
   throw new SecurityError("reviewer_changed", 409, "This page belongs to another account.");
 }
 
+// The time that a receipt request waits for its decision. A decision usually
+// ends in this time, and the page then needs no second request.
+const receiptWaitMilliseconds = 2_000;
+const receiptReadMilliseconds = 50;
+
+/**
+ * The stored task of a decision. While the decision runs, the read repeats for
+ * a short time, so the answer has the receipt as soon as it is stored. A
+ * decision that waits for a retry has a later time, and the read does not wait.
+ * It also does not wait for the decision of another person.
+ */
+async function finishedReviewTask({ database, identity }: PrivateContext, commandId: string) {
+  const end = Date.now() + receiptWaitMilliseconds;
+  while (true) {
+    const task = await getWork(database, reviewTaskId(commandId));
+    if (task?.kind !== "review") return task;
+    const { actorId }: QueuedReviewInput = JSON.parse(task.payload);
+    if (actorId !== identity.githubUserId) return task;
+    if (task.state === "complete" || task.state === "dead") return task;
+    if (task.available_at > Date.now()) return task;
+    if (Date.now() >= end) return task;
+    await new Promise((resolve) => setTimeout(resolve, receiptReadMilliseconds));
+  }
+}
+
 /** The answer of an Undo: it keeps the model. */
 async function commandResult(context: PrivateContext, result: CommandResult, runId: string) {
   return Response.json({ ...result, model: await reviewModel(context, runId) });
@@ -1105,7 +1133,7 @@ export async function handleReview(
   }
   const queuedCommandMatch = /^\/api\/commands\/([a-f0-9-]+)\/queued$/.exec(path);
   if (queuedCommandMatch?.[1] && request.method === "GET") {
-    const task = await getWork(context.database, reviewTaskId(uuid(queuedCommandMatch[1])));
+    const task = await finishedReviewTask(context, uuid(queuedCommandMatch[1]));
     if (!task || task.kind !== "review") {
       throw new SecurityError("not_found", 404, "The queued decision was not found.");
     }
@@ -1113,8 +1141,7 @@ export async function handleReview(
     if (input.actorId !== context.identity.githubUserId) {
       throw new SecurityError("not_found", 404, "The queued decision was not found.");
     }
-    const comparison = await context.service.comparison(input.comparisonId);
-    const run = await projectRun(context, comparison.run_id);
+    const run = requireProjectRun(context, await context.service.comparisonRun(input.comparisonId));
     const result = task.result ? object(JSON.parse(task.result)) : null;
     if (task.state === "complete" && !result?.error) {
       // The stored receipt, with no model. This request read the run after the
@@ -1153,8 +1180,7 @@ export async function handleReview(
   const commandMatch = reviewCommandRoute.exec(path);
   if (commandMatch?.[1] && request.method === "POST") {
     const comparisonId = uuid(commandMatch[1]);
-    const comparison = await context.service.comparison(comparisonId);
-    const run = await projectRun(context, comparison.run_id);
+    const run = requireProjectRun(context, await context.service.comparisonRun(comparisonId));
     const body = await jsonBody(request, 1024 * 1024);
     const sessionId = await reviewSession(context, body.reviewSessionId);
     if (body.verdict !== "approved" && body.verdict !== "rejected") {

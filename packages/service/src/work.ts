@@ -98,16 +98,17 @@ export async function getWork(database: Database, id: string) {
 
 export async function claimWork(database: Database, params: LeaseParams) {
   validateLease(params);
-  await database
-    .prepare(`
+  // One batch is one round trip.
+  const results = await database.batch([
+    database
+      .prepare(`
     UPDATE work_tasks SET state = 'dead', lease_token = NULL, lease_until = NULL,
       last_error = 'Lease expired after final attempt', updated_at = ?
     WHERE id = ? AND state = 'leased' AND lease_until <= ? AND attempts >= max_attempts
   `)
-    .bind(params.now, params.id, params.now)
-    .run();
-  return database
-    .prepare(`
+      .bind(params.now, params.id, params.now),
+    database
+      .prepare(`
     UPDATE work_tasks SET state = 'leased', attempts = attempts + 1,
       lease_token = ?, lease_until = ?, updated_at = ?
     WHERE id = ? AND attempts < max_attempts AND (
@@ -115,8 +116,17 @@ export async function claimWork(database: Database, params: LeaseParams) {
       (state = 'leased' AND lease_until <= ?)
     ) RETURNING *
   `)
-    .bind(params.token, params.now + params.leaseMs, params.now, params.id, params.now, params.now)
-    .first<WorkTask>();
+      .bind(
+        params.token,
+        params.now + params.leaseMs,
+        params.now,
+        params.id,
+        params.now,
+        params.now,
+      ),
+  ]);
+  // D1 types each batch result as a plain row. This statement returns the task.
+  return (results[1]?.results?.[0] as WorkTask | undefined) ?? null;
 }
 
 export interface CompleteWorkParams {

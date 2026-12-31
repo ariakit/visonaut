@@ -88,7 +88,11 @@ export async function enqueueReview(
 ): Promise<"queued" | "dead"> {
   const id = reviewTaskId(input.commandId);
   const payload = JSON.stringify(input);
-  const previous = await getWork(database, id);
+  // Both reads start together, so a decision after another one waits no longer.
+  const [previous, predecessor] = await Promise.all([
+    getWork(database, id),
+    input.previousCommandId ? getWork(database, reviewTaskId(input.previousCommandId)) : null,
+  ]);
   if (
     previous &&
     (previous.kind !== "review" ||
@@ -98,7 +102,6 @@ export async function enqueueReview(
   }
   if (previous) return previous.state === "dead" ? "dead" : "queued";
   if (input.previousCommandId) {
-    const predecessor = await getWork(database, reviewTaskId(input.previousCommandId));
     if (!predecessor || predecessor.kind !== "review") {
       throw new Error(
         "The previous decision has not reached the server. Retry the unsent decisions.",
@@ -186,8 +189,7 @@ export async function processReviewQueue(
       }
       const { previousCommandId: _, ...command } = input;
       const result = await service.review({ ...command, now: context.now() });
-      const comparison = await service.comparison(input.comparisonId);
-      const status = await service.status(comparison.run_id);
+      const status = await service.comparisonStatus(input.comparisonId);
       // Command replay makes a crash between the review and receipt safe.
       const completed = await completeWork(database, {
         id: task.id,

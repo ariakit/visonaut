@@ -401,6 +401,15 @@ export function useReviewSession({
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [awaitingComparison, commands]);
+  // The start of a review session checks the permission at GitHub, which is the
+  // longest part of a first save. A run with nothing to review starts none, and
+  // the preview deployment has no review sessions.
+  const reviewable =
+    model.reviewReady && !model.archived && !model.preview && model.counts.pending > 0;
+  useEffect(() => {
+    if (!reviewable) return;
+    commands.prepare?.();
+  }, [reviewable, commands]);
   const { deny } = useAppSession();
   const returnReadInFlight = useRef(false);
   // One read of the small state when the tab becomes visible. The page reads

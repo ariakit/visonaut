@@ -64,9 +64,11 @@ async function verifyInventoryOriginals(
     .sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
   const page = pendingImages.slice(0, limit);
   chargeObjects(page.length);
+  // CROSS JOIN reads each wanted image by its key. With a plain JOIN, D1 read
+  // every image of the run for each page.
   const originals = await context.database
     .prepare(`SELECT image.id,image.object_key,image.digest,image.bytes,image.width,image.height,image.content_type,image.bytes_present
-      FROM json_each(?) wanted JOIN visonaut_images image ON image.id=wanted.value
+      FROM json_each(?) wanted CROSS JOIN visonaut_images image ON image.id=wanted.value
       WHERE image.run_id=? AND image.role='original' ORDER BY image.id`)
     .bind(JSON.stringify(page.map((image) => image.id)), runId)
     .all<InventoryOriginal>();

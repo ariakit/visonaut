@@ -888,31 +888,37 @@ export async function reuseStagedImages(request: Request, context: ApiContext, r
   }
   const sources = await context.database
     .prepare(
-      `WITH candidates AS (
-        SELECT source.digest, source.object_key AS source_object_key,
-          source.bytes AS source_bytes, source.width AS source_width,
-          source.height AS source_height, source.media_type AS source_media_type,
-          ROW_NUMBER() OVER (
-            PARTITION BY source.digest ORDER BY previous.created_at DESC, source.run_id DESC
-          ) AS position
-        FROM ingest_staged_images source
-        JOIN ingest_staged_images target ON target.digest = source.digest
-          AND target.run_id = ? AND target.job_id = ? AND target.complete = 0
-          AND target.bytes = source.bytes AND target.width = source.width
-          AND target.height = source.height AND target.media_type = source.media_type
-        JOIN ingest_staged_runs previous ON previous.id = source.run_id
-        WHERE source.digest IN (SELECT value FROM json_each(?))
-          AND source.complete = 1 AND previous.retention_state = 'live'
-          AND previous.submitted_at IS NOT NULL AND previous.repository_id = ?
-          AND previous.id != ?
-      ) SELECT * FROM candidates WHERE position <= 3 ORDER BY digest, position`,
+      // The inner read starts at the newest run and stops at the third match.
+      // An unchanged image is in each earlier run, so a read of all its
+      // sources grows with the history. The EXISTS skips a new image.
+      `SELECT source.digest, source.object_key AS source_object_key,
+        source.bytes AS source_bytes, source.width AS source_width,
+        source.height AS source_height, source.media_type AS source_media_type
+      FROM ingest_staged_images target
+      CROSS JOIN json_each((SELECT json_group_array(found.id) FROM (
+        SELECT source.rowid AS id
+        FROM ingest_staged_runs previous
+        CROSS JOIN ingest_staged_images source
+          ON source.digest = target.digest AND source.run_id = previous.id
+        WHERE previous.repository_id = ? AND previous.retention_state = 'live'
+          AND previous.submitted_at IS NOT NULL AND previous.id != target.run_id
+          AND source.complete = 1 AND source.bytes = target.bytes
+          AND source.width = target.width AND source.height = target.height
+          AND source.media_type = target.media_type
+        ORDER BY previous.created_at DESC, previous.id DESC LIMIT 3
+      ) found)) match
+      CROSS JOIN ingest_staged_images source ON source.rowid = match.value
+      WHERE target.run_id = ? AND target.job_id = ? AND target.complete = 0
+        AND target.digest IN (SELECT value FROM json_each(?))
+        AND EXISTS (SELECT 1 FROM ingest_staged_images known
+          WHERE known.digest = target.digest AND known.complete = 1)
+      ORDER BY source.digest, match.key`,
     )
     .bind(
+      run.repository_id,
       run.id,
       job.job_id,
       JSON.stringify(pending.map((image) => image.digest)),
-      run.repository_id,
-      run.id,
     )
     .all<ReuseSource>();
   const candidates = new Map<string, ReuseSource[]>();

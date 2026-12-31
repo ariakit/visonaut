@@ -38,6 +38,12 @@ export const eligibleAcceptanceSql = `EXISTS (SELECT 1 FROM visonaut_decisions d
   AND decision.verdict = 'approved' AND decision.revoked = 0
   AND decision.tuple_json = row.tuple_json)`;
 
+// The rule of `eligibleAcceptanceSql` on the decision that the reader of the
+// counts already joined, so a row reads its decision one time and not three.
+// A row with no decision has only NULL there, and NULL is no approval.
+const joinedAcceptanceSql = `COALESCE(decision.row_id = row.id AND decision.verdict = 'approved'
+  AND decision.revoked = 0 AND decision.tuple_json = row.tuple_json, 0)`;
+
 /**
  * The three review counts, with one definition for every reader. Select them
  * from `visonaut_comparison_rows row LEFT JOIN visonaut_decisions decision ON
@@ -51,10 +57,10 @@ export const eligibleAcceptanceSql = `EXISTS (SELECT 1 FROM visonaut_decisions d
  * The changes that wait for a verdict are `pending - rejected`.
  */
 export const reviewCountsSql = `COALESCE(SUM(CASE WHEN row.outcome NOT IN ('changed', 'unchanged')
-  OR (row.outcome = 'changed' AND NOT ${eligibleAcceptanceSql}) THEN 1 ELSE 0 END), 0) AS pending,
+  OR (row.outcome = 'changed' AND NOT ${joinedAcceptanceSql}) THEN 1 ELSE 0 END), 0) AS pending,
   COALESCE(SUM(CASE WHEN decision.verdict = 'rejected'
   AND decision.revoked = 0 THEN 1 ELSE 0 END), 0) AS rejected,
-  COALESCE(SUM(CASE WHEN row.outcome = 'changed' AND ${eligibleAcceptanceSql}
+  COALESCE(SUM(CASE WHEN row.outcome = 'changed' AND ${joinedAcceptanceSql}
   THEN 1 ELSE 0 END), 0) AS approved`;
 
 /** The three review counts of one comparison, as one row. */
@@ -73,8 +79,8 @@ export interface ReviewCounts {
 type StoredCountsRun = Pick<RunRow, "review_pending" | "review_rejected" | "review_approved">;
 
 /**
- * The three counts that the closed summary stored in the run row, or `null`
- * when it has not stored them yet. It stores all three or none.
+ * The three counts that the operations pass stored in the run row after the
+ * close, or `null` when it has not stored them yet. It stores all three or none.
  */
 export function storedReviewCounts(run: Partial<StoredCountsRun>): ReviewCounts | null {
   const { review_pending: pending, review_rejected: rejected, review_approved: approved } = run;
@@ -84,7 +90,7 @@ export function storedReviewCounts(run: Partial<StoredCountsRun>): ReviewCounts 
 
 /**
  * The counts as numbers, for a reader that cannot show an unknown count. An
- * open run always has them, so only a closed run before its summary gets 0.
+ * open run always has them, so only a closed run with no stored counts gets 0.
  */
 export function reviewCountsOrZero(status: ReviewStatusSummary): ReviewCounts {
   return {
@@ -107,7 +113,7 @@ interface ReviewStatusInput {
 
 /**
  * The review state of a run with its three counts. A closed run has the counts
- * that its closed summary stored, and `null` for each count before the summary
+ * that the operations pass stored, and `null` for each count before that pass
  * runs. It does not have 0: the run can have had changes.
  */
 export interface ReviewStatusSummary {
