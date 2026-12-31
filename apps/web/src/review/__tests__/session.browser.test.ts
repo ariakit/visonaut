@@ -57,11 +57,20 @@ function replacedModel(initial: ReviewModel) {
   return compactReviewModel(model);
 }
 
+interface OpenRunOptions {
+  /**
+   * False for a page whose early start of a review session failed, so the first
+   * save has to start one.
+   */
+  prepared?: boolean;
+}
+
 /**
  * Opens the run page with a service that keeps its review sessions and its
- * admitted commands, as the real one does.
+ * admitted commands, as the real one does. The page starts its review session
+ * before the first decision.
  */
-async function openRun(page: Page): Promise<Service> {
+async function openRun(page: Page, { prepared = true }: OpenRunOptions = {}): Promise<Service> {
   const initial = { ...fixtureModel(), viewerId: "first-account" };
   const service: Service = {
     validSessions: new Set(),
@@ -76,12 +85,17 @@ async function openRun(page: Page): Promise<Service> {
   };
   const admitted = new Map<string, PostedCommand>();
   let modelReads = 0;
+  let sessionStarts = 0;
   const body = (request: Request) => request.postDataJSON();
   await page.route("**/api/**", async (route: Route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
     const command = /^\/api\/commands\/([^/]+)\/(queued|undo)$/.exec(path);
     if (path === "/api/review-sessions") {
+      sessionStarts += 1;
+      if (!prepared && sessionStarts === 1) {
+        return route.fulfill(failure(503, "service_unavailable"));
+      }
       const started = body(request);
       service.sessions.push(started);
       if (!service.signedIn) return route.fulfill(failure(401, "sign_in_required"));
@@ -183,6 +197,7 @@ async function openRun(page: Page): Promise<Service> {
   });
   await page.goto("/src/review/__tests__/route-fixture.html");
   await expect(page.locator('[data-evidence="ready"]')).toBeVisible();
+  await expect.poll(() => sessionStarts).toBe(1);
   return service;
 }
 
@@ -199,6 +214,18 @@ function signInWithSameAccount(service: Service) {
   service.signedIn = true;
   service.validSessions.clear();
 }
+
+test("the page starts its review session before the first decision, and the save uses it", async ({
+  page,
+}) => {
+  const service = await openRun(page);
+  expect(service.sessions).toEqual([{ reviewerId: "first-account" }]);
+  expect(service.posted).toEqual([]);
+  await approve(page);
+  await expect(statusLine(page)).toContainText("Saved. 1 variant approved.");
+  expect(service.sessions).toHaveLength(1);
+  expect(service.posted.map((command) => command.reviewSessionId)).toEqual(["session-1"]);
+});
 
 test("a review session that ended is replaced, and the decision saves with no action of the reviewer", async ({
   page,
@@ -386,7 +413,7 @@ test("a 401 keeps the held decision and shows the link Sign in again", async ({ 
 test("a 401 for the start of the first review session keeps the held decision", async ({
   page,
 }) => {
-  const service = await openRun(page);
+  const service = await openRun(page, { prepared: false });
   service.signedIn = false;
   await approve(page);
   await expect(page.getByRole("alert")).toContainText("Not saved. Your session ended.");
@@ -400,7 +427,7 @@ test("a 401 for the start of the first review session keeps the held decision", 
 test("a decision that a page with no review session holds does not go out with another account", async ({
   page,
 }) => {
-  const service = await openRun(page);
+  const service = await openRun(page, { prepared: false });
   // The session ended before the first decision of the page.
   service.signedIn = false;
   await approve(page);
@@ -435,7 +462,7 @@ test("a 401 for the receipt of an admitted decision keeps it and shows the link 
 });
 
 test("Refresh current state keeps the held decision until its read succeeds", async ({ page }) => {
-  const service = await openRun(page);
+  const service = await openRun(page, { prepared: false });
   service.signedIn = false;
   await approve(page);
   await expect(retry(page)).toBeVisible();

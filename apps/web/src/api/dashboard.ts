@@ -22,8 +22,8 @@ export interface DashboardRun {
   pullRequestNumber?: number;
   title?: string;
   /**
-   * The three review counts. A closed run has the counts that its closed
-   * summary stored, and `null` before the summary runs. Show no number then.
+   * The three review counts. A closed run has the counts that the operations
+   * pass stored after the close, and `null` before that pass. Show no number then.
    */
   pending: number | null;
   rejected: number | null;
@@ -94,6 +94,7 @@ interface DashboardContext {
  * Actionable work is independent of the bounded historical list.
  *
  * The joins start from the selected runs, so a read touches their rows only.
+ * A closed run with stored counts has final counts, so its rows are not read.
  * The title lookup compares with `substr(...)+0`: a CAST there hides the
  * pull request number from the index `github_webhook_delivery_pr_title`.
  */
@@ -107,6 +108,7 @@ export async function dashboard(context: DashboardContext): Promise<Omit<RunsAns
       FROM selected_runs selected
       CROSS JOIN visonaut_comparison_rows row ON row.comparison_id=selected.comparison_id
       LEFT JOIN visonaut_decisions decision ON decision.id=row.decision_id
+      WHERE selected.active=1 OR selected.review_pending IS NULL
       GROUP BY row.comparison_id
     )
     SELECT run.id,run.kind,run.tested_sha AS testedSha,run.state,run.attempt,

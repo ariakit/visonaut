@@ -353,9 +353,10 @@ async function request(path: string, body?: object, signal?: AbortSignal): Promi
   });
 }
 
-// The wait before each read of a receipt. A decision is usually saved before
-// the first read. The last wait repeats while a decision stays in the queue.
-const receiptWaits = [100, 200, 400, 800, 1600, 3200, 5000];
+// The wait before each read of a receipt. The service holds the first read until
+// the decision is saved, for 2 seconds at most, so that read starts at once. The
+// last wait repeats while a decision stays in the queue.
+const receiptWaits = [0, 200, 400, 800, 1600, 3200, 5000];
 
 interface ReceiptWait {
   commandId: string;
@@ -458,9 +459,9 @@ function createReceiptPoll() {
 }
 
 /**
- * Loads review evidence before creating a session for a review command.
- * `reviewerId` is the account that the page was loaded for (`viewerId` of
- * its first run model).
+ * The commands of a run page. `prepare` starts the review session, and the
+ * first save starts it when the page did not. `reviewerId` is the account that
+ * the page was loaded for (`viewerId` of its first run model).
  */
 export function createReviewCommands(
   runId: string,
@@ -498,6 +499,10 @@ export function createReviewCommands(
     return reviewSessionId;
   };
   return {
+    prepare() {
+      // The save asks again after a failure, and it shows the cause.
+      reviewSession().catch(() => {});
+    },
     async save(command, options) {
       // Only admission is serialized. Processing belongs to the server queue.
       const submitted = admission

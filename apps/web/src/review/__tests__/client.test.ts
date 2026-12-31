@@ -1196,7 +1196,7 @@ function queuedClient() {
   return { complete, reads, save, mostOpen: () => mostOpen };
 }
 
-test("the receipt read comes after 100, 200, 400, and 800 ms, and then with longer waits", async () => {
+test("the first receipt read starts at once, and the next ones after 200, 400, and 800 ms and longer waits", async () => {
   vi.useFakeTimers();
   const client = queuedClient();
   const decision = client.save("first");
@@ -1207,7 +1207,7 @@ test("the receipt read comes after 100, 200, 400, and 800 ms, and then with long
   const waits = client.reads.map(
     (read, index) => read.time - (index ? (client.reads[index - 1]?.time ?? 0) + 10 : start),
   );
-  expect(waits.slice(0, 9)).toEqual([100, 200, 400, 800, 1600, 3200, 5000, 5000, 5000]);
+  expect(waits.slice(0, 9)).toEqual([0, 200, 400, 800, 1600, 3200, 5000, 5000, 5000]);
   client.complete.add("first");
   await vi.advanceTimersByTimeAsync(5_010);
   await expect(decision.result).resolves.toMatchObject({ commandId: "first" });
@@ -1218,8 +1218,8 @@ test("the receipt read comes after 100, 200, 400, and 800 ms, and then with long
   const next = client.save("second");
   await vi.advanceTimersByTimeAsync(0);
   const nextStart = await next.queued;
-  await vi.advanceTimersByTimeAsync(100);
-  expect(client.reads.at(-1)).toEqual({ commandId: "second", time: nextStart + 100 });
+  await vi.advanceTimersByTimeAsync(10);
+  expect(client.reads.at(-1)).toEqual({ commandId: "second", time: nextStart });
 });
 
 test("one poll loop reads the receipts of all queued decisions, the oldest first", async () => {
@@ -1290,5 +1290,55 @@ test("an aborted wait stops its receipt reads and lets the next decision continu
   await expect(second.result).resolves.toMatchObject({ commandId: "second" });
   expect(client.reads.map((read) => read.commandId)).toEqual(["first", "first", "second"]);
   // The decision that is now the oldest starts with the shortest wait.
-  expect(client.reads.at(-1)?.time).toBe(aborted + 100);
+  expect(client.reads.at(-1)?.time).toBe(aborted);
+});
+
+test("a prepared review session serves the first save, and a failed one does not stop it", async () => {
+  const starts: number[] = [];
+  let failures = 0;
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    if (path === "/api/review-sessions") {
+      starts.push(starts.length);
+      if (failures) {
+        failures -= 1;
+        return json({ error: { code: "github_unavailable", message: "Unavailable." } }, 503);
+      }
+      return json({ reviewSessionId: `session-${starts.length}` }, 201);
+    }
+    const command = JSON.parse(String(init?.body));
+    return json({
+      commandId: command.commandId,
+      selection: { itemKey: command.reviewSessionId, variantKey: "React" },
+      revisions: [],
+      baselineRevision: 4,
+      promotionId: null,
+    });
+  });
+  const command = {
+    commandId: "first",
+    comparisonId: "comparison-2",
+    verdict: "approved" as const,
+    targets: [{ id: "row-React", expectedRevision: 0 }],
+    expectedBaselineRevision: 4,
+    expectedRunRevision: 2,
+    selection: { itemKey: "dialog/open", variantKey: "React" },
+  };
+  const prepared = createReviewCommands("run-42");
+  prepared.prepare?.();
+  prepared.prepare?.();
+  expect(starts).toHaveLength(1);
+  await expect(prepared.save(command)).resolves.toMatchObject({
+    selection: { itemKey: "session-1" },
+  });
+  expect(starts).toHaveLength(1);
+
+  failures = 1;
+  const retried = createReviewCommands("run-42");
+  retried.prepare?.();
+  await vi.waitFor(() => expect(failures).toBe(0));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await expect(retried.save(command)).resolves.toMatchObject({
+    selection: { itemKey: "session-3" },
+  });
+  expect(starts).toHaveLength(3);
 });

@@ -252,7 +252,7 @@ export interface RunRow {
   detail_archived?: number;
   closed_at: number | null;
   closed_reason?: string | null;
-  /** The three `ReviewCounts` of a closed run. The closed summary stores them. */
+  /** The three `ReviewCounts` of a closed run. The operations pass stores them after the close. */
   review_pending?: number | null;
   review_rejected?: number | null;
   review_approved?: number | null;

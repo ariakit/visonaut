@@ -2,6 +2,8 @@ import { reviewCountsSql } from "@visonaut/service";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { applyTestMigrations } from "../../../../tooling/test-migrations.ts";
+import { summarizeClosedRuns } from "../operations/closed-summary.ts";
+import { context, TestDatabase } from "../operations/test-fixtures.ts";
 import { dashboard } from "./dashboard.ts";
 import { measureD1 } from "./test-d1-costs.ts";
 
@@ -141,4 +143,61 @@ it("reads fewer rows for the history list and returns the same rows", async () =
   );
   expect(history.rows_read).toBeLessThan(formerRowsRead / 4);
   expect(measured.totals().rows_written).toBe(0);
+});
+
+it("stores the counts of a closed run in the next pass, and the list then skips its rows", async () => {
+  const measured = measureD1(database);
+  const read = async () => {
+    measured.reset();
+    const { runs, actionable } = await dashboard({
+      database: measured.database,
+      configuration: {
+        projectId: "project",
+        github: { repositoryId: "100", repository: "ariakit/ariakit" },
+      },
+    });
+    return { runs, actionable, rowsRead: measured.totals().rows_read };
+  };
+  const before = await read();
+  const closed = before.runs.filter((run) => run.state === "superseded");
+  expect(closed).toHaveLength(50);
+  expect(new Set(closed.map((run) => run.closedState)).size).toBe(2);
+  // A comparison that did not end can still change its rows.
+  await database
+    .prepare("UPDATE visonaut_comparisons SET state='comparing' WHERE id=?")
+    .bind("comparison-run-1")
+    .run();
+
+  using sqlite = new TestDatabase();
+  const pass = { ...context(sqlite).context, database: measured.database };
+  // The time of the pass is before the end of the 30 days, so no summary runs.
+  pass.now = () => 2;
+  pass.budget = { ...pass.budget, tasksPerStep: 1000 };
+  expect(await summarizeClosedRuns(pass)).toMatchObject({ completed: [], hasMore: true });
+  expect(await summarizeClosedRuns(pass)).toMatchObject({ completed: [], hasMore: false });
+  const uncounted = await database
+    .prepare("SELECT id FROM visonaut_runs WHERE active=0 AND review_pending IS NULL")
+    .all();
+  expect(uncounted.results).toEqual([{ id: "run-1" }]);
+
+  const after = await read();
+  measured.report("runs-answer-with-stored-counts");
+  expect(after.actionable).toEqual(before.actionable);
+  // The only difference is the counts of the closed runs, which had none.
+  expect(after.runs).toEqual(
+    before.runs.map((run) => {
+      if (run.pending !== null) return run;
+      return {
+        ...run,
+        pending: expect.any(Number),
+        rejected: expect.any(Number),
+        approved: expect.any(Number),
+      };
+    }),
+  );
+  expect(after.runs.every((run) => run.pending !== null)).toBe(true);
+  const history = measured.costs.find((cost) => cost.sql.includes("LIMIT 100"));
+  // The 50 closed runs have 200 rows. The read of their decisions is gone too.
+  expect(before.rowsRead - after.rowsRead).toBeGreaterThanOrEqual(400);
+  expect(history?.rows_read).toBeGreaterThan(0);
 });

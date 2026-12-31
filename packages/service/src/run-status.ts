@@ -7,10 +7,11 @@ import {
 } from "./review-status.ts";
 import { statusIntentStatements } from "./work.ts";
 import type { StatusDelivery } from "./work.ts";
-import type { Database, SqlValue } from "./database.ts";
+import type { Database, Result, SqlValue } from "./database.ts";
 import type { Service } from "./service.ts";
 import type { ComparisonRow, ProjectRow, RunRow } from "./types.ts";
 import { projectGuard } from "./run-guards.ts";
+import { commandStateReads } from "./review-commands.ts";
 
 async function readRows<T>(database: Database, sql: string, values: SqlValue[] = []) {
   return (await statement(database, sql, values).all<T>()).results ?? [];
@@ -24,11 +25,20 @@ async function readOne<T>(database: Database, sql: string, values: SqlValue[] = 
   return row;
 }
 
+/** The first row of a batch result. The SELECT of the result defines its shape. */
+function firstRow<T>(result: Result | undefined) {
+  return result?.results?.[0] as T | undefined;
+}
+
 /** The rows of a run that a caller of the status reader already has. */
 export interface LoadedStatusRows {
   run?: RunRow;
   comparison?: ComparisonRow | null;
   project?: ProjectRow;
+  /** The review counts of `comparison`. */
+  counts?: ReviewCounts;
+  /** True when the promotion in force of `project` is of `comparison`. */
+  currentPromotion?: boolean;
 }
 
 /**
@@ -68,18 +78,31 @@ export async function readRunStatus(
   const preliminary = reviewStatus({ run, comparison });
   if (preliminary.status === "needs-recompare") return { run, comparison, ...preliminary };
   if (preliminary.status === "comparing") return { run, comparison, ...preliminary };
-  const counts = await readOne<ReviewCounts>(service.database, comparisonReviewCountsSql("?"), [
-    comparison.id,
+  // The counts and the promotion belong to the comparison that came with them.
+  const known = loaded.comparison?.id === comparison.id ? loaded : {};
+  const readCounts = () =>
+    readOne<ReviewCounts>(service.database, comparisonReviewCountsSql("?"), [comparison.id]);
+  const readPromotion = async () => {
+    const project =
+      loaded.project?.id === run.project_id
+        ? loaded.project
+        : await service.project(run.project_id);
+    if (known.currentPromotion !== undefined) {
+      return { project, currentPromotion: known.currentPromotion };
+    }
+    const promotion = project.promotion_id
+      ? await statement(
+          service.database,
+          "SELECT 1 AS found FROM visonaut_promotions WHERE id = ? AND comparison_id = ? AND revoked = 0",
+          [project.promotion_id, comparison.id],
+        ).first()
+      : null;
+    return { project, currentPromotion: promotion !== null };
+  };
+  const [counts, { project, currentPromotion }] = await Promise.all([
+    known.counts ?? readCounts(),
+    readPromotion(),
   ]);
-  const project =
-    loaded.project?.id === run.project_id ? loaded.project : await service.project(run.project_id);
-  const currentPromotion = project.promotion_id
-    ? await statement(
-        service.database,
-        "SELECT 1 AS found FROM visonaut_promotions WHERE id = ? AND comparison_id = ? AND revoked = 0",
-        [project.promotion_id, comparison.id],
-      ).first()
-    : null;
   return {
     run,
     comparison,
@@ -88,9 +111,41 @@ export async function readRunStatus(
       comparison,
       ...counts,
       baselineRevision: project.baseline_revision,
-      currentPromotion: currentPromotion !== null,
+      currentPromotion,
     }),
   };
+}
+
+/**
+ * The review status of the run of a comparison, in one round trip. The status
+ * after a decision needs each of these rows, and separate reads are a chain of
+ * six round trips.
+ */
+export async function readComparisonStatus(service: Service, comparisonId: string) {
+  const [comparisonResult, runResult, projectResult, countsResult, promotionResult] =
+    await service.database.batch([
+      ...commandStateReads(service.database, comparisonId),
+      statement(service.database, comparisonReviewCountsSql("?"), [comparisonId]),
+      statement(
+        service.database,
+        `SELECT 1 AS found FROM visonaut_comparisons comparison
+          JOIN visonaut_runs run ON run.id = comparison.run_id
+          JOIN visonaut_projects project ON project.id = run.project_id
+          JOIN visonaut_promotions promotion ON promotion.id = project.promotion_id
+          WHERE comparison.id = ? AND promotion.comparison_id = comparison.id
+            AND promotion.revoked = 0`,
+        [comparisonId],
+      ),
+    ]);
+  const comparison = firstRow<ComparisonRow>(comparisonResult);
+  const run = firstRow<RunRow>(runResult);
+  const project = firstRow<ProjectRow>(projectResult);
+  const counts = firstRow<ReviewCounts>(countsResult);
+  if (!comparison || !run || !project || !counts) {
+    throw new IncompleteError("The requested record does not exist.");
+  }
+  const currentPromotion = Boolean(promotionResult?.results?.length);
+  return readRunStatus(service, run.id, { run, comparison, project, counts, currentPromotion });
 }
 
 export async function prepareStatusIntent(
@@ -144,7 +199,7 @@ export async function prepareStatusIntent(
       sourceRevision: project.revision,
       conclusion,
       // The accepted baseline run is closed and can publish a check. The text of
-      // its check reads no counts, also when its closed summary stored some.
+      // its check reads no counts, also when its run row has some.
       review: run.active ? status : { status: status.status, pending: 0, rejected: 0, approved: 0 },
       detailsUrl: input.detailsUrl,
       maxAttempts: input.maxAttempts,

@@ -2167,6 +2167,60 @@ it("stops queued decisions after a conflict and preserves later reviewer state",
   expect((await test.send(`/api/commands/${second.commandId}/queued`)).status).toBe(401);
 });
 
+it("holds the receipt request until a decision that is still running is saved", async () => {
+  const test = await fixture();
+  await test.complete();
+  const headers = {
+    authorization: `Bearer ${test.token}`,
+    origin: "https://preview.example",
+    "content-type": "application/json",
+  };
+  const session = await objectResponse(
+    await test.send("/api/review-sessions", { method: "POST", headers, body: "{}" }),
+  );
+  const model = await runModel(test, headers);
+  const item = objects(model.items)[0];
+  const variant = objects(item?.variants)[0];
+  const commandId = crypto.randomUUID();
+  const review = Service.prototype.review;
+  let start = () => {};
+  const started = new Promise<void>((resolve) => {
+    start = resolve;
+  });
+  const slow = vi.spyOn(Service.prototype, "review").mockImplementation(async function (
+    this: Service,
+    input,
+  ) {
+    await started;
+    return review.call(this, input);
+  });
+  try {
+    const admission = await test.send(`/api/comparisons/${string(model.comparisonId)}/commands`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        queued: true,
+        reviewSessionId: session.reviewSessionId,
+        commandId,
+        verdict: "approved",
+        targets: [{ id: variant?.id, expectedRevision: variant?.revision }],
+        selection: { itemKey: item?.key, variantKey: variant?.key },
+        expectedBaselineRevision: model.baselineRevision,
+      }),
+    });
+    expect(admission.status).toBe(202);
+    const receipt = test.send(`/api/commands/${commandId}/queued`, { headers });
+    setTimeout(start, 300);
+    const response = await receipt;
+    expect(response.status).toBe(200);
+    expect(await objectResponse(response)).toMatchObject({ commandId, runStatus: "passed" });
+    await test.flushBackground();
+  } finally {
+    start();
+    slow.mockRestore();
+  }
+});
+
 it("answers 409 with its own code after the fifth failed attempt of a queued decision", async () => {
   const test = await fixture();
   await test.complete();
@@ -2361,6 +2415,8 @@ describe("the receipt of a saved decision", () => {
     expect(admission.status).toBe(202);
     await test.flushBackground();
     costs.report(`decision: admission and processing, ${costs.roundTrips()} round trips`);
+    // The reviewer waits for each of them. Before the batches, there were 20.
+    expect(costs.roundTrips()).toBeLessThanOrEqual(15);
     costs.reset();
     const response = await test.send(`/api/commands/${commandId}/queued`, { headers });
     const body = await response.text();

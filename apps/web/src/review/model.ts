@@ -228,6 +228,11 @@ export interface ReviewSaveResult {
 }
 
 export interface ReviewCommands {
+  /**
+   * Starts the review session before the first decision, so that the first save
+   * does not wait for it. It keeps its own failure.
+   */
+  prepare?(): void;
   save(
     command: ReviewCommand,
     options?: {

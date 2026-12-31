@@ -162,7 +162,7 @@ const runApprovalTargetsSql = `row.comparison_id = ? AND row.outcome = 'changed'
     AND (decision.verdict = 'rejected' OR ${eligibleAcceptanceSql}))`;
 
 /** The reads of a command: the comparison, its run, and its project. */
-function commandStateReads(database: Database, comparisonId: string) {
+export function commandStateReads(database: Database, comparisonId: string) {
   return [
     statement(database, "SELECT * FROM visonaut_comparisons WHERE id = ?", [comparisonId]),
     statement(

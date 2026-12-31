@@ -40,6 +40,7 @@ import {
 } from "./local-comparison.ts";
 import { applyReviewCommand, undoReviewCommand } from "./review-commands.ts";
 import {
+  readComparisonStatus,
   readRunStatus,
   prepareStatusIntent,
   isStatusIntentCurrent,
@@ -92,6 +93,14 @@ export class Service {
 
   async comparison(id: string) {
     return this.one<ComparisonRow>("SELECT * FROM visonaut_comparisons WHERE id = ?", [id]);
+  }
+
+  /** The run of a comparison, in one read. */
+  async comparisonRun(comparisonId: string) {
+    return this.one<RunRow>(
+      "SELECT run.* FROM visonaut_runs run JOIN visonaut_comparisons comparison ON comparison.run_id = run.id WHERE comparison.id = ?",
+      [comparisonId],
+    );
   }
 
   async comparisonRows(id: string) {
@@ -205,6 +214,11 @@ export class Service {
 
   async status(runId: string, loaded?: LoadedStatusRows) {
     return readRunStatus(this, runId, loaded);
+  }
+
+  /** The status of the run of a comparison, in one round trip. */
+  async comparisonStatus(comparisonId: string) {
+    return readComparisonStatus(this, comparisonId);
   }
 
   async prepareStatusIntent(input: {

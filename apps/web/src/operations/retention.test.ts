@@ -1301,7 +1301,7 @@ describe("the review counts in the run row", () => {
       .bind(runId)
       .first();
 
-  it("stores the counts in the closed summary write of the run row, one time", async () => {
+  it("stores the counts of the closed runs one time", async () => {
     using local = new TestDatabase();
     const native = await runtime.getD1Database("DB");
     await applyTestMigrations(native);
@@ -1336,20 +1336,21 @@ describe("the review counts in the run row", () => {
     fixture.state.time += afterRetention;
     measured.reset();
     expect(await runUntilIdle(fixture)).toMatchObject({ attention: [] });
-    // The counts go into the run row that the closed summary already writes.
     const runWrites = () =>
       measured.costs
         .filter((cost) => cost.rows_written > 0 && /^UPDATE visonaut_runs\b/u.test(cost.sql))
         .map((cost) => [cost.sql.split(",")[0], cost.rows_written]);
-    // One write for each closed run: "counted", and the accepted run of the
-    // baseline, which closed when it became the baseline.
+    // The first pass stores the counts of "counted". The accepted run of the
+    // baseline has its counts from an earlier pass. The closed summary then
+    // writes each of the two runs.
+    const countsWrite = [expect.stringContaining("(review_pending"), 1];
     const summaryWrite = ["UPDATE visonaut_runs SET plan_json='{}'", 1];
     // The release of "counted" marks its run row one time.
     const releaseWrite = [
       "UPDATE visonaut_runs SET review_rows_state=?1 WHERE id=?2 AND review_rows_state IS NOT ?1",
       1,
     ];
-    expect(runWrites()).toEqual([summaryWrite, summaryWrite, releaseWrite]);
+    expect(runWrites()).toEqual([countsWrite, summaryWrite, summaryWrite, releaseWrite]);
     expect(await storedCounts(native, "counted")).toEqual(counts);
     expect(await storedCounts(native, "base")).toEqual({ pending: 0, rejected: 0, approved: 4 });
     measured.reset();

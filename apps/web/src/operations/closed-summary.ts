@@ -197,9 +197,34 @@ async function summarizeLiveClosedRun(
   ]);
 }
 
+/**
+ * Store the counts of the closed runs that have none, the newest first. A
+ * closed run takes no decision, so its counts are final long before its
+ * summary, and the run list then does not count its rows in each read. A
+ * comparison that did not end is left out, because its rows can still change.
+ * Returns true when more runs can wait.
+ */
+async function storeClosedRunCounts({ database, budget }: OperationsContext) {
+  const stored = await database
+    .prepare(
+      `UPDATE visonaut_runs SET
+      (review_pending,review_rejected,review_approved)=(${comparisonReviewCountsSql("visonaut_runs.comparison_id")})
+      WHERE id IN (SELECT run.id FROM visonaut_runs run
+        WHERE run.active=0 AND run.review_pending IS NULL AND run.comparison_id IS NOT NULL
+          AND EXISTS(SELECT 1 FROM visonaut_comparisons comparison
+            WHERE comparison.id=run.comparison_id AND comparison.state!='comparing')
+        ORDER BY run.closed_at DESC LIMIT ?)
+      RETURNING id`,
+    )
+    .bind(budget.tasksPerStep)
+    .all<{ id: string }>();
+  return (stored.results?.length ?? 0) === budget.tasksPerStep;
+}
+
 /** Preserve compact identity and actor evidence before the existing 30-day byte collector. */
 export async function summarizeClosedRuns(context: OperationsContext): Promise<OperationReport> {
   const report: OperationReport = { completed: [], deferred: [], attention: [], hasMore: false };
+  report.hasMore = await storeClosedRunCounts(context);
   const commandBudget = { remaining: context.budget.tasksPerStep };
   const cursorId = "closed-summary-candidates";
   const cursor = await context.database
