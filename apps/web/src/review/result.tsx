@@ -3,7 +3,7 @@ import { ArrowRight, ArrowUpRight, Check, Images, Undo2, X } from "lucide-react"
 import { useEffect, useId, useRef } from "react";
 import { getExternalLinkProps } from "../components/kit/controls.tsx";
 import { formatCount } from "../components/kit/format.ts";
-import { iconStroke } from "../components/kit/tokens.ts";
+import { iconStroke, surfaceMix } from "../components/kit/tokens.ts";
 import { Button, ButtonLabel, ButtonSlot } from "../components/ui/button.tsx";
 import { Frame } from "../components/ui/frame.tsx";
 import { Heading } from "../components/ui/heading.tsx";
@@ -81,7 +81,7 @@ export function Result({
       render={<section aria-labelledby={titleId} />}
       className="m-auto grid max-w-lg justify-items-center gap-6 text-center"
     >
-      <Frame aria-hidden $layer={color} $mix={12} $rounded="full" $forceRounded $p={4}>
+      <Frame aria-hidden $layer={color} $mix={surfaceMix} $rounded="full" $forceRounded $p={4}>
         <Text $text={color} className="flex">
           <Icon strokeWidth={iconStroke} className="size-8" />
         </Text>

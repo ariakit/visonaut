@@ -6,7 +6,7 @@ import { Frame } from "../ui/frame.tsx";
 import type { FrameProps } from "../ui/frame.tsx";
 import { Heading } from "../ui/heading.tsx";
 import { Text } from "../ui/text.tsx";
-import { iconStroke } from "./tokens.ts";
+import { iconStroke, surfaceMix } from "./tokens.ts";
 
 export type NoticeTone = "neutral" | "warning" | "danger" | "success";
 
@@ -50,7 +50,7 @@ export function Notice({
     <Frame
       role={tone === "danger" ? "alert" : "status"}
       $layer={color ?? true}
-      $mix={color ? 12 : undefined}
+      $mix={color ? surfaceMix : undefined}
       $lightnessOffset={!color}
       $rounded="xl"
       $p={3}
@@ -114,7 +114,7 @@ export function EmptyState({
       <Frame
         aria-hidden
         $layer={color ?? true}
-        $mix={color ? 12 : undefined}
+        $mix={color ? surfaceMix : undefined}
         $lightnessOffset={!color}
         $rounded="2xl"
         $p={3}

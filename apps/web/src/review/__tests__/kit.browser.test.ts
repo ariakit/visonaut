@@ -174,3 +174,21 @@ test("variants that the axes cannot tell apart show their names", async ({ page 
     },
   ]);
 });
+
+// Chrome 159 and some older versions drop the hue of a mix with an OKLCH chroma
+// of 0.02 or less. A newer browser keeps it, so this test reads the chroma.
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`each tinted surface keeps its hue in an older Chrome, ${colorScheme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme });
+    await page.goto(`${fixture}?part=surfaces`);
+    const surfaces = page.locator('[class*="ak-layer-mix"]');
+    await expect(surfaces).toHaveCount(5);
+    const colors = await surfaces.evaluateAll((elements) =>
+      elements.map((element) => getComputedStyle(element).backgroundColor),
+    );
+    for (const color of colors) {
+      const [, chroma] = /^oklch\([\d.]+ ([\d.]+) /.exec(color) ?? [];
+      expect(Number(chroma), color).toBeGreaterThan(0.02);
+    }
+  });
+}

@@ -5,8 +5,11 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
+import type { ReactNode } from "react";
+import { Images } from "lucide-react";
 import { createRoot } from "react-dom/client";
 import "../../styles.css";
+import { EmptyState, Notice } from "../../components/kit/notice.tsx";
 import type { SessionItem, SessionVariant, VariantAxes } from "../../components/kit/session.ts";
 import { VariantPicker } from "../../components/kit/variants/variant-picker.tsx";
 import { resetStoredView, useStoredView } from "../../components/kit/view-store.ts";
@@ -94,12 +97,31 @@ function ViewHarness() {
   );
 }
 
+function SurfaceHarness() {
+  return (
+    <div>
+      {(["warning", "danger", "success"] as const).map((tone) => (
+        <Notice key={tone} tone={tone} title={tone} />
+      ))}
+      {(["brand", "success"] as const).map((tone) => (
+        <EmptyState key={tone} tone={tone} icon={Images} title={tone} />
+      ))}
+    </div>
+  );
+}
+
+const harnesses: Record<string, () => ReactNode> = {
+  view: ViewHarness,
+  surfaces: SurfaceHarness,
+};
+
 const element = document.getElementById("root");
 if (!element) throw new Error("Fixture root is missing.");
-// `?part=view` renders the stored view in place of the picker.
-const part = new URLSearchParams(window.location.search).get("part");
+// `?part=view` renders the stored view in place of the picker, and
+// `?part=surfaces` the tinted surfaces.
+const part = new URLSearchParams(window.location.search).get("part") ?? "";
 const router = createRouter({
-  routeTree: createRootRoute({ component: part === "view" ? ViewHarness : Harness }),
+  routeTree: createRootRoute({ component: harnesses[part] ?? Harness }),
   history: createMemoryHistory({ initialEntries: ["/?comparison=comparison-1"] }),
 });
 window.kitRouter = router;
