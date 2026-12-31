@@ -1,9 +1,13 @@
-import { cx } from "clava";
-import { Check, Undo2, X } from "lucide-react";
-import { Button, ButtonLabel, ButtonSlot } from "../../ariakit/components/button.ariakit.react.tsx";
-import { Hint } from "../controls.tsx";
-import { ShortcutSlot, useShortcuts } from "../keys.tsx";
-import { iconStroke } from "../tokens.ts";
+// The decisions of the review: approve, reject, and undo. Each one saves at
+// once, and Undo takes it back.
+
+import * as ak from "@ariakit/react";
+import { Check, CheckCheck, ChevronDown, Undo2, X } from "lucide-react";
+import { ButtonGroup } from "../../ui/button-group.tsx";
+import { Button, ButtonLabel, ButtonSlot } from "../../ui/button.tsx";
+import { IconButton, KeySlot, Menu, MenuItem } from "../controls.tsx";
+import { formatCount } from "../format.ts";
+import { useShortcuts } from "../keys.tsx";
 
 export interface BarControl {
   disabled: boolean;
@@ -12,74 +16,155 @@ export interface BarControl {
   onClick(): void;
 }
 
-type DecisionVerb = "approve" | "reject";
-
-// The width of the widest content of each button, so the two buttons stay in
-// one place. In a narrow bar the buttons take the width of their words.
-const buttonWidths: Record<DecisionVerb, string> = {
-  approve: "@min-[36rem]:min-w-[7.5em]",
-  reject: "@min-[36rem]:min-w-[7em]",
-};
-
-export interface DecisionButtonProps {
-  action: DecisionVerb;
-  control: BarControl;
-  className?: string;
+/** The decisions for each change of the screenshot. */
+export interface WholeItemCommand {
+  count: number;
+  disabled: boolean;
+  onApprove(): void;
+  onReject(): void;
 }
 
-/**
- * Reject or Approve for the selected variant. Approve is the one brand
- * surface of the view while it is the next action: a disabled Approve has no
- * brand layer, so it does not look active.
- */
-export function DecisionButton({ action, control, className }: DecisionButtonProps) {
-  // The page ignores the keys while the keyboard switch is off.
-  const { enabled: shortcuts } = useShortcuts();
-  const approves = action === "approve";
+/** The approval of each change of the run that has no decision. */
+export interface RunCommand {
+  count: number;
+  disabled: boolean;
+  /** Opens the confirmation. */
+  onOpen(): void;
+}
+
+export interface Decisions {
+  undo: BarControl;
+  approve: BarControl;
+  reject: BarControl;
+  /** Null for a screenshot with one change, and for a run that is read-only. */
+  wholeItem: WholeItemCommand | null;
+  /** Null for a run that is read-only. */
+  run: RunCommand | null;
+}
+
+export interface DecisionsProps {
+  decisions: Decisions;
+}
+
+type Verb = "approve" | "reject";
+
+interface DecisionButtonProps {
+  verb: Verb;
+  control: BarControl;
+}
+
+function DecisionButton({ verb, control }: DecisionButtonProps) {
+  const { enabled } = useShortcuts();
+  const approves = verb === "approve";
   const key = approves ? "A" : "X";
-  const brand = approves && !control.disabled;
   return (
     <Button
-      $kind={brand ? "bevel" : undefined}
-      $layer={brand ? "brand" : undefined}
-      $border={!brand}
-      aria-keyshortcuts={shortcuts ? key : undefined}
+      $layer={approves ? "brand" : undefined}
+      $lightnessPush={approves ? undefined : true}
+      aria-keyshortcuts={enabled ? key : undefined}
       disabled={control.disabled}
+      accessibleWhenDisabled
       title={control.reason}
       onClick={control.onClick}
-      className={cx("flex-none", buttonWidths[action], className)}
+      className="rounded-e-none"
     >
-      <ButtonSlot>{approves ? <Check /> : <X />}</ButtonSlot>
+      <ButtonSlot>{approves ? <Check strokeWidth={2.5} /> : <X strokeWidth={2.5} />}</ButtonSlot>
       <ButtonLabel>{approves ? "Approve" : "Reject"}</ButtonLabel>
-      {/* A narrow bar has no key hints, so its buttons fit in one row. */}
-      <ShortcutSlot keys={[key]} className="@max-[30rem]:hidden" />
+      {/* The narrowest bar has no room for the keys: the arrow of Approve
+          would leave the window. */}
+      <KeySlot keys={[key]} className="@max-[21.5rem]/bar:hidden" />
     </Button>
   );
 }
 
-export interface UndoButtonProps {
-  control: BarControl;
-  className?: string;
+function UndoButton({ control }: { control: BarControl }) {
+  const { enabled } = useShortcuts();
+  return (
+    <IconButton
+      label="Undo"
+      shortcut={["⌘", "Z"]}
+      icon={<Undo2 />}
+      aria-keyshortcuts={enabled ? "Meta+Z Control+Z" : undefined}
+      disabled={control.disabled}
+      accessibleWhenDisabled
+      onClick={control.onClick}
+    />
+  );
 }
 
-/** Undo as an icon, with its name and key in a tooltip. */
-export function UndoButton({ control, className }: UndoButtonProps) {
-  const { enabled: shortcuts } = useShortcuts();
+interface SplitButtonProps extends DecisionsProps {
+  verb: Verb;
+}
+
+function SplitButton({ decisions, verb }: SplitButtonProps) {
+  const { wholeItem, run } = decisions;
+  const approves = verb === "approve";
+  const Icon = approves ? Check : X;
+  const word = approves ? "Approve" : "Reject";
+  const layer = approves ? "brand" : undefined;
+  const available = [decisions[verb], wholeItem, approves ? run : null];
+  const disabled = available.every((command) => !command || command.disabled);
   return (
-    <Hint label="Undo" shortcut={["⌘", "Z"]}>
-      <Button
-        aria-label="Undo"
-        aria-keyshortcuts={shortcuts ? "Meta+Z Control+Z" : undefined}
-        disabled={control.disabled}
-        // Undo turns itself off. It keeps the focus then.
-        accessibleWhenDisabled
-        onClick={control.onClick}
-        className={cx("flex-none", className)}
-      >
-        <ButtonSlot>
-          <Undo2 strokeWidth={iconStroke} />
-        </ButtonSlot>
-      </Button>
-    </Hint>
+    <ButtonGroup aria-label={word} $p="none" $gap="none" $joined>
+      <DecisionButton verb={verb} control={decisions[verb]} />
+      <ak.MenuProvider placement="top-end">
+        <ak.MenuButton
+          render={
+            <Button
+              $layer={layer}
+              $lightnessPush={approves ? undefined : true}
+              aria-label={`${word} more`}
+              disabled={disabled}
+              // The arrow can turn off while it has the focus, and it takes the
+              // focus back after the menu and the confirmation.
+              accessibleWhenDisabled
+              // The halves have no gap, so they would cover any other size.
+              separator={{ $size: "full", className: approves ? undefined : "ak-edge-20" }}
+              className="rounded-s-none"
+            />
+          }
+        >
+          <ButtonSlot>
+            <ChevronDown />
+          </ButtonSlot>
+        </ak.MenuButton>
+        <Menu aria-label={`${word} more`}>
+          <MenuItem
+            icon={<Icon />}
+            shortcut={[approves ? "A" : "X"]}
+            disabled={decisions[verb].disabled}
+            onClick={decisions[verb].onClick}
+          >
+            {`${word} this variant`}
+          </MenuItem>
+          {wholeItem && (
+            <MenuItem
+              icon={<Icon />}
+              shortcut={["⇧", approves ? "A" : "X"]}
+              disabled={wholeItem.disabled}
+              onClick={approves ? wholeItem.onApprove : wholeItem.onReject}
+            >
+              {`${word} the screenshot, ${formatCount(wholeItem.count)} variants`}
+            </MenuItem>
+          )}
+          {approves && run && (
+            <MenuItem icon={<CheckCheck />} disabled={run.disabled} onClick={run.onOpen}>
+              {`Approve the rest of the run, ${formatCount(run.count, "change")}…`}
+            </MenuItem>
+          )}
+        </Menu>
+      </ak.MenuProvider>
+    </ButtonGroup>
+  );
+}
+
+/** Undo, Reject, and Approve. */
+export function DecisionControls({ decisions }: DecisionsProps) {
+  return (
+    <div className="flex items-center gap-2">
+      <UndoButton control={decisions.undo} />
+      <SplitButton verb="reject" decisions={decisions} />
+      <SplitButton verb="approve" decisions={decisions} />
+    </div>
   );
 }

@@ -1,8 +1,22 @@
+import * as ak from "@ariakit/react";
+import { useMergeRefs } from "@ariakit/react-utils";
 import { cx } from "clava";
-import { useEffect, useRef } from "react";
-import type { KeyboardEvent, ReactNode } from "react";
-import { Frame } from "../../ariakit/components/frame.ariakit.react.tsx";
-import { Link } from "../../ariakit/components/link.ariakit.react.tsx";
+import { GalleryVertical, LayoutList, List, ListFilter, Search, X } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import { Fragment, memo, useRef } from "react";
+import type { KeyboardEvent, MouseEvent, ReactNode, Ref } from "react";
+import { Badge } from "../../ui/badge.tsx";
+import { Button, ButtonSlot } from "../../ui/button.tsx";
+import {
+  ComboboxItem,
+  ComboboxItemLabel,
+  ComboboxItemSlot,
+  ComboboxPopover,
+  ComboboxProvider,
+  ComboboxSelect,
+} from "../../ui/combobox.tsx";
+import { Frame } from "../../ui/frame.tsx";
+import { Input, InputGroup, InputSlot } from "../../ui/input.tsx";
 import {
   Nav,
   NavDisclosure,
@@ -11,406 +25,556 @@ import {
   NavLinkContent,
   NavLinkDescription,
   NavLinkLabel,
-  NavList,
   NavSlot,
-} from "../../ariakit/components/nav.ariakit.react.tsx";
-import type { NavGliderProps } from "../../ariakit/components/nav.ariakit.react.tsx";
-import { TextFrame } from "../../ariakit/components/text-frame.ariakit.react.tsx";
-import { Text } from "../../ariakit/components/text.ariakit.react.tsx";
+} from "../../ui/nav.tsx";
+import { Separator } from "../../ui/separator.tsx";
+import { Text } from "../../ui/text.tsx";
+import { Hint, IconButton, Menu, MenuRadioItem } from "../controls.tsx";
 import { formatCount } from "../format.ts";
-import { SkeletonLine } from "../skeleton-line.tsx";
-import { Skeleton } from "../surfaces.tsx";
-import { tertiary } from "../tokens.ts";
-import { ListField } from "./field.tsx";
-import { defaultListFilter, listStatusLabels } from "./model.ts";
-import { ScreenshotRow } from "./row.tsx";
+import { PlaceLink } from "../place.tsx";
+import type { SessionItem } from "../session.ts";
+import { getReviewStatusName, StatusGlyph } from "../status.tsx";
+import { overlayText, panelHeader } from "../tokens.ts";
+import { VariantMarks } from "./marks.tsx";
+import {
+  defaultListFilter,
+  getContextPath,
+  getItemKind,
+  getMeasure,
+  getRowName,
+  getRowStrength,
+  listStatuses,
+  listStatusGlyphs,
+  listStatusLabels,
+} from "./model.ts";
 import { RowWindow } from "./row-window.tsx";
-import type { RowForm } from "./row.tsx";
-import { thumbBox } from "./thumb.tsx";
+import { Thumb } from "./thumb.tsx";
+import { rowStyles, setRowStyle, useRowStyle } from "./list-display.ts";
+import type { RowStyle } from "./list-display.ts";
 import type { ScreenshotListState } from "./use-screenshot-list.ts";
+import { rowSelector, useSelectedRow } from "./use-selected-row.ts";
 
-// The bar of the selected row lies on the end edge of the list, which is the
-// edge of the main panel beside it (`$barOffset="frame"` with `$side="end"`).
-// So the scroll box reaches that edge, and the nav has the gutter.
-// The bar is the only glider of this list. Each row draws its own hover
-// surface, selected surface, and focus ring: with a hover glider, one key
-// makes the browser compute the style of each row again (audit decision
-// D-PERF-01).
-const barGlider: NavGliderProps = { $kind: "bar", $side: "end", $barOffset: "frame" };
+// The height of a row before the browser measures it, in pixels.
+const rowSizes: Record<RowStyle, number> = { pictures: 76, gallery: 220, names: 38 };
 
-// The list is a frame with a gutter of two steps, so its rows and its field
-// take the corner radius that is concentric with the surface around them:
-// the shell of the page. It is the size container of the field.
-const listRoot = "@container flex min-h-0 flex-1 flex-col gap-2";
+// The width of a picture of the filmstrip with its gap, in pixels.
+const stripRowSize = 116;
 
-// The rows scroll under the field. The box takes back the gutter of the list
-// on its sides and at the bottom, so the rows scroll to the edge of the list.
-// A scroll box clips at its padding edge, so it keeps a padding at the start
-// and at the top: the focus ring of a row lies 3 px outside the row.
-const scrollBox =
-  "-mx-2 -mt-1 -mb-2 min-h-0 flex-1 overscroll-contain ps-2 pt-1 pb-2 [scrollbar-width:thin]";
-
-// One column that takes the width of the list, so a long name is cut and
-// does not push the end of its row out.
-const oneColumn = "grid-cols-[minmax(0,1fr)]";
-const disclosureContent = { body: { className: oneColumn } };
-
-const rowSelector = "a[data-row]";
-
-// The height of a row with the gap under it, before the browser measures it,
-// in pixels: a row with a picture and three lines, and a row with one line.
-const pictureRowSize = 80;
-const plainRowSize = 40;
-
-// The target of a key can be a node of another realm, so the code tests what
-// the node can do and not its class.
-function matchesSelector(target: EventTarget, selector: string): boolean {
-  if (!("matches" in target)) return false;
-  if (typeof target.matches !== "function") return false;
-  return target.matches(selector) === true;
+interface RowProps {
+  item: SessionItem;
+  form: RowStyle;
+  familyLabel: string;
+  selected: boolean;
+  /** The row that takes the focus when the list gets it: one Tab stop. */
+  tabStop: boolean;
+  onSelect(itemKey: string): void;
 }
 
-interface ListNoteProps {
-  children: ReactNode;
-  /** The label of the link that leaves the state. */
-  action?: string;
-  onAction?(): void;
-}
-
-/** One soft line in the place of the rows, with one link. */
-function ListNote({ children, action, onAction }: ListNoteProps) {
+// A decision changes one item object, so only its row renders again.
+const Row = memo(function Row({ item, form, familyLabel, selected, tabStop, onSelect }: RowProps) {
+  const strength = getRowStrength(item);
+  const measure = getMeasure(item);
+  const kind = getItemKind(item);
+  const facts = kind ? (kind === "added" ? "Added" : "Removed") : measure;
+  const label = (
+    <NavLinkLabel
+      $truncate
+      className={strength === "open" ? "font-medium" : "ak-ink-70"}
+      text={item.label}
+    />
+  );
   return (
-    <TextFrame $p={2} className="me-2 flex flex-wrap items-baseline justify-between gap-x-3">
-      <Text className={cx(tertiary, "tabular-nums")}>{children}</Text>
-      {action && (
-        <Link render={<button type="button" />} onClick={onAction}>
-          {action}
-        </Link>
+    <NavLink
+      aria-label={getRowName(item)}
+      aria-current={selected ? "true" : undefined}
+      data-row={item.key}
+      tabIndex={tabStop ? 0 : -1}
+      // The row window gives each row its list item.
+      item={false}
+      render={
+        <PlaceLink
+          itemKey={item.key}
+          onClick={(event: MouseEvent) => {
+            if (event.button !== 0) return;
+            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            // The row also selects at once: the address can name it already.
+            onSelect(item.key);
+          }}
+        />
+      }
+    >
+      {form === "pictures" && (
+        <>
+          <Thumb item={item} className="w-20 flex-none" />
+          <NavLinkContent>
+            {label}
+            <NavLinkDescription>
+              {[getContextPath(item, familyLabel), facts].filter(Boolean).join(" · ")}
+            </NavLinkDescription>
+            <span className="flex h-lh items-center">
+              <VariantMarks item={item} />
+            </span>
+          </NavLinkContent>
+        </>
       )}
-    </TextFrame>
+      {form === "gallery" && (
+        <span className="grid min-w-0 flex-1 gap-2 pb-1">
+          <Thumb whole item={item} className="w-full" />
+          <span className="flex min-w-0 items-center justify-between gap-3">
+            {label}
+            <VariantMarks item={item} />
+          </span>
+        </span>
+      )}
+      {form === "names" && (
+        <>
+          <NavSlot>
+            <StatusGlyph status={getReviewStatusName(item)} decorative />
+          </NavSlot>
+          <span className="min-w-0 flex-1 truncate text-start">{label}</span>
+          {facts && (
+            <NavSlot $kind="text">
+              <Text $ink={60} className="tabular-nums">
+                {facts}
+              </Text>
+            </NavSlot>
+          )}
+        </>
+      )}
+    </NavLink>
+  );
+});
+
+interface RowsProps {
+  list: ScreenshotListState;
+  form: RowStyle;
+  /** The box that scrolls the rows. */
+  ref: Ref<HTMLDivElement>;
+}
+
+/** The rows of the list in one form. Only the rows in view are in the page. */
+function Rows({ list, form, ref }: RowsProps) {
+  const body = useRef<HTMLDivElement | null>(null);
+  const mergedRef = useMergeRefs(body, ref);
+  const { rows, comparing, families, familiesReady, selectedKey, filter } = list;
+  const inList = selectedKey != null && list.order.includes(selectedKey);
+  const tabStopKey = inList ? selectedKey : (rows[0]?.key ?? null);
+
+  useSelectedRow({
+    scroller: body,
+    selectedKey,
+    rowsKey: `${filter.status} ${familiesReady} ${filter.query}`,
+    // Only the list scrolls. `scrollIntoView` would also scroll the page.
+    scrollToRow: (box, row) => {
+      const boxRect = box.getBoundingClientRect();
+      const rowRect = row.getBoundingClientRect();
+      const gutter = 8;
+      if (rowRect.top < boxRect.top + gutter) {
+        box.scrollTop -= boxRect.top + gutter - rowRect.top;
+      } else if (rowRect.bottom > boxRect.bottom - gutter) {
+        box.scrollTop += rowRect.bottom - boxRect.bottom + gutter;
+      }
+    },
+  });
+
+  // Up and Down on a row. The page binds the same keys for every other place.
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.defaultPrevented) return;
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    // The button of a group keeps its own keys. The target of a key is an element.
+    if (!(event.target as HTMLElement).matches(rowSelector)) return;
+    event.preventDefault();
+    list.step(event.key === "ArrowDown" ? 1 : -1);
+  };
+
+  const renderWindow = (items: readonly SessionItem[], rowForm: RowStyle, name: string) => (
+    <RowWindow
+      items={items}
+      scroller={body}
+      estimatedSize={rowSizes[rowForm]}
+      selectedKey={selectedKey}
+      tabStopKey={tabStopKey}
+    >
+      {(item) => (
+        <Row
+          item={item}
+          form={rowForm}
+          familyLabel={list.labels.get(item.family) ?? name}
+          selected={item.key === selectedKey}
+          tabStop={item.key === tabStopKey}
+          onSelect={list.select}
+        />
+      )}
+    </RowWindow>
+  );
+
+  const renderSection = (props: {
+    key: string;
+    label: string;
+    items: readonly SessionItem[];
+    open: boolean;
+    setOpen(open: boolean): void;
+  }) => (
+    <NavDisclosure
+      key={props.key}
+      open={props.open}
+      setOpen={props.setOpen}
+      content={{ guide: false }}
+      button={
+        <NavDisclosureButton label={props.label}>
+          <NavSlot $kind="text">
+            <Text $ink={60} className="tabular-nums">
+              {formatCount(props.items.length)}
+            </Text>
+          </NavSlot>
+        </NavDisclosureButton>
+      }
+    >
+      {props.open && renderWindow(props.items, "names", props.label)}
+    </NavDisclosure>
+  );
+
+  return (
+    <Frame
+      $p={2}
+      ref={mergedRef}
+      onKeyDown={onKeyDown}
+      className="min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-width:thin]"
+    >
+      <Nav landmark={false} list={false} $cover aria-label="Screenshots" scrollToCurrent={false}>
+        {rows.length > 0 && renderWindow(rows, form, "")}
+        {comparing.length > 0 && (
+          <ul>
+            {renderSection({
+              key: "comparing",
+              label: "Comparing",
+              items: comparing,
+              open: list.comparingOpen,
+              setOpen: list.setComparingOpen,
+            })}
+          </ul>
+        )}
+        {families && familiesReady && (
+          <ul className="grid gap-px">
+            {families.map((group) =>
+              renderSection({
+                key: group.family,
+                label: group.label,
+                items: group.items,
+                open: list.isFamilyOpen(group.family),
+                setOpen: (open) => list.setFamilyOpen(group.family, open),
+              }),
+            )}
+          </ul>
+        )}
+      </Nav>
+      <EmptyNote list={list} />
+    </Frame>
   );
 }
 
-const skeletonWidths = ["w-3/5", "w-2/5", "w-1/2", "w-2/3", "w-2/5"];
-
-interface RowSkeletonsProps {
-  form: RowForm;
-  count: number;
-  still?: boolean;
+function EmptyNote({ list }: { list: ScreenshotListState }) {
+  const { filter } = list;
+  if (list.families && !list.familiesReady) {
+    return (
+      <Text $ink={60} role="status" render={<p />} className="p-3">
+        Loading the unchanged screenshots…
+      </Text>
+    );
+  }
+  if (list.rows.length || list.comparing.length || list.families?.length) return null;
+  const searched = filter.query.trim();
+  const isDefault = filter.status === defaultListFilter.status;
+  return (
+    <div className="grid justify-items-start gap-2 p-3">
+      <Text $ink={70} role="status" render={<p />}>
+        {searched
+          ? `Nothing matches “${searched}”`
+          : isDefault
+            ? "No screenshot changed"
+            : `No screenshot is in “${listStatusLabels[filter.status]}”`}
+      </Text>
+      {(searched || !isDefault) && (
+        <Button $lightnessPush onClick={() => (searched ? list.setQuery("") : list.reset())}>
+          {searched ? "Clear the search" : "Show all changes"}
+        </Button>
+      )}
+    </div>
+  );
 }
 
-/**
- * The shape of the rows before they load. Each row is the row recipe around
- * skeleton bars, so a block is where its text will be and the list does not
- * move when the rows come.
- */
-function RowSkeletons({ form, count, still }: RowSkeletonsProps) {
+interface RowStyleOption {
+  label: string;
+  icon: LucideIcon;
+}
+
+const rowStyleOptions: Record<RowStyle, RowStyleOption> = {
+  pictures: { label: "Pictures and facts", icon: LayoutList },
+  gallery: { label: "Large pictures", icon: GalleryVertical },
+  names: { label: "Names only", icon: List },
+};
+
+/** How the list shows its rows. The browser remembers it. */
+function RowStyleMenu() {
+  const rowStyle = useRowStyle();
+  const menu = ak.useMenuStore({
+    placement: "bottom-end",
+    values: { rows: rowStyle },
+    setValues: (values) => {
+      const next = rowStyles.find((style) => style === values.rows);
+      if (next) {
+        setRowStyle(next);
+      }
+    },
+  });
+  const { icon: Icon, label } = rowStyleOptions[rowStyle];
   return (
-    <Nav aria-hidden render={<div />} className={cx(oneColumn, "pe-2")}>
-      {Array.from({ length: count }, (_, index) => {
-        const width = skeletonWidths[index % skeletonWidths.length];
-        if (form === "plain") {
+    <ak.MenuProvider store={menu}>
+      {/* The tooltip has a popover context of its own, so the button takes the
+          menu store by name. */}
+      <Hint label="Display">
+        <ak.MenuButton store={menu} render={<Button aria-label={`Display: ${label}`} />}>
+          <ButtonSlot>
+            <Icon />
+          </ButtonSlot>
+        </ak.MenuButton>
+      </Hint>
+      <Menu aria-label="Display">
+        {rowStyles.map((style) => {
+          const option = rowStyleOptions[style];
           return (
-            <NavLink key={index} render={<div />}>
-              <NavLinkLabel className="min-w-0 flex-1">
-                <SkeletonLine soft still={still} className={width} />
-              </NavLinkLabel>
-            </NavLink>
+            <MenuRadioItem key={style} name="rows" value={style} icon={<option.icon />} hideOnClick>
+              {option.label}
+            </MenuRadioItem>
           );
-        }
-        return (
-          <NavLink key={index} render={<div />}>
-            <Skeleton still={still} $rounded="md" className={thumbBox} />
-            <NavLinkContent>
-              <NavLinkLabel>
-                <SkeletonLine still={still} className={width} />
-              </NavLinkLabel>
-              <NavLinkDescription>
-                <SkeletonLine soft still={still} className="w-1/3" />
-              </NavLinkDescription>
-              <NavLinkDescription>
-                <SkeletonLine soft still={still} className="w-20" />
-              </NavLinkDescription>
-            </NavLinkContent>
-          </NavLink>
-        );
-      })}
-    </Nav>
+        })}
+      </Menu>
+    </ak.MenuProvider>
+  );
+}
+
+interface ListFilterFieldProps extends Pick<ScreenshotListProps, "list" | "start"> {
+  /** Down, or Escape in an empty search: the focus goes to the rows. */
+  onLeave(): void;
+}
+
+/** The search, the display, and the status of the list. */
+function ListFilterField({ list, start, onLeave }: ListFilterFieldProps) {
+  const search = useRef<HTMLInputElement>(null);
+  const { query, status } = list.filter;
+  return (
+    <Frame
+      $p={2}
+      className={cx(panelHeader, "flex flex-none items-center gap-1 border-b border-(--ak-edge)")}
+    >
+      {start}
+      <InputGroup className="min-w-0 flex-1">
+        <InputSlot aria-hidden>
+          <Search />
+        </InputSlot>
+        <Input
+          ref={search}
+          type="search"
+          aria-label="Search screenshots"
+          placeholder="Search"
+          value={query}
+          onChange={(event) => list.setQuery(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              if (query) {
+                list.setQuery("");
+              } else {
+                onLeave();
+              }
+              return;
+            }
+            if (event.key === "ArrowDown") {
+              event.preventDefault();
+              onLeave();
+              return;
+            }
+            if (event.key !== "Enter") return;
+            event.preventDefault();
+            const first = list.order[0];
+            if (first != null) {
+              list.select(first);
+            }
+          }}
+          className="[&::-webkit-search-cancel-button]:hidden"
+        />
+        {query && (
+          <InputSlot>
+            <IconButton
+              label="Clear the search"
+              icon={<X />}
+              $p={1}
+              onClick={() => {
+                list.setQuery("");
+                // The button goes with the text.
+                search.current?.focus();
+              }}
+            />
+          </InputSlot>
+        )}
+      </InputGroup>
+      <RowStyleMenu />
+      <ComboboxProvider
+        selectedValue={listStatusLabels[status]}
+        setSelectedValue={(value) => {
+          const next = listStatuses.find((entry) => listStatusLabels[entry] === value);
+          if (next) {
+            list.setStatus(next);
+          }
+        }}
+      >
+        <ComboboxSelect
+          aria-label={`Show: ${listStatusLabels[status]}`}
+          icon={<ListFilter />}
+          chevron={false}
+          displayValue={
+            status === defaultListFilter.status ? (
+              <Badge className="tabular-nums">{formatCount(list.counts.changes)}</Badge>
+            ) : (
+              listStatusLabels[status]
+            )
+          }
+        />
+        <ComboboxPopover unmountOnHide className={cx(overlayText, "min-w-52")}>
+          {listStatuses.map((entry) => {
+            const glyph = listStatusGlyphs[entry];
+            return (
+              <Fragment key={entry}>
+                {/* The other screenshots of the run are a group of their own. */}
+                {entry === "unchanged" && <Separator role="presentation" className="my-1" />}
+                <ComboboxItem value={listStatusLabels[entry]} checkmark="before">
+                  <ComboboxItemLabel className="flex-1">
+                    {listStatusLabels[entry]}
+                  </ComboboxItemLabel>
+                  {glyph && (
+                    <ComboboxItemSlot>
+                      <StatusGlyph status={glyph} decorative />
+                    </ComboboxItemSlot>
+                  )}
+                  {list.counts[entry] > 0 && (
+                    <ComboboxItemSlot $kind="text" className="tabular-nums ak-ink-60">
+                      {formatCount(list.counts[entry])}
+                    </ComboboxItemSlot>
+                  )}
+                </ComboboxItem>
+              </Fragment>
+            );
+          })}
+        </ComboboxPopover>
+      </ComboboxProvider>
+    </Frame>
   );
 }
 
 export interface ScreenshotListProps {
-  /** The state of the list, from `useScreenshotList`. */
+  list: ScreenshotListState;
+  /** A control before the search. */
+  start?: ReactNode;
+  className?: string;
+}
+
+/** The screenshots with a change: the search, the status, and the rows. */
+export function ScreenshotList({ list, start, className }: ScreenshotListProps) {
+  const rowStyle = useRowStyle();
+  const rows = useRef<HTMLDivElement>(null);
+  const focusRows = () => {
+    const box = rows.current;
+    const row = box?.querySelector<HTMLElement>(`${rowSelector}[tabindex="0"]`);
+    (row ?? box?.querySelector<HTMLElement>("a, button"))?.focus();
+  };
+  const unchanged = list.families && list.familiesReady ? list.order.length : 0;
+  const shown = list.families ? unchanged : list.rows.length;
+  return (
+    <div className={cx("flex min-h-0 flex-col", className)}>
+      <ListFilterField list={list} start={start} onLeave={focusRows} />
+      {/* Another style has rows of another height, so it is a new list. */}
+      <Rows key={rowStyle} list={list} form={rowStyle} ref={rows} />
+      {/* A search says how much it found. An empty list has a note of its own. */}
+      {shown > 0 && (
+        <div role="status" className="sr-only">
+          {formatCount(shown, "screenshot")}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export interface FilmstripProps {
   list: ScreenshotListState;
   className?: string;
 }
 
 /**
- * The screenshot list of the review page: the one field (the status select
- * and the search), and one row for each screenshot with a change. It shows
- * the changes by default, because 623 of 626 screenshots of a normal pull
- * request are not work. Each row has a crop of its change, and it is a link
- * to its place. Put it in the
- * sidebar, in a column with a fixed height: the rows scroll.
- * @example
- * const list = useScreenshotList(session);
- * <ShellSidebar $width="lg" $border={false} aria-label="Screenshots" render={<nav />}>
- *   <ScreenshotList list={list} />
- * </ShellSidebar>
+ * The screenshots as one row of pictures, in run order. Only the pictures in
+ * view are in the page.
  */
-export function ScreenshotList({ list, className }: ScreenshotListProps) {
-  const body = useRef<HTMLDivElement | null>(null);
-  const { rows, comparing, families, selectedKey, filter } = list;
-  // A list has one Tab stop: its selected row, or its first row.
-  const inList = selectedKey != null && list.order.includes(selectedKey);
-  const tabStopKey = inList ? selectedKey : (rows[0]?.key ?? null);
-
-  // The selected row stays in view, and it keeps the focus of the list when
-  // a key moves the selection. The rows of the families come when the
-  // unchanged screenshots load, so a selected row can come after the
-  // selection.
-  const { familiesReady } = list;
-  useEffect(() => {
-    const box = body.current;
-    if (!box || !selectedKey) return;
-    const selected = box.querySelector<HTMLElement>(
-      `${rowSelector}[data-row="${CSS.escape(selectedKey)}"]`,
-    );
-    if (!selected) return;
-    // Only the list scrolls. `scrollIntoView` would also scroll the page
-    // around a list that is not in view. The row stops at the padding of
-    // the box, so its focus ring is in view and it keeps the gutter of the
-    // list to the window edge.
-    const boxStyle = getComputedStyle(box);
-    const boxRect = box.getBoundingClientRect();
-    const rowRect = selected.getBoundingClientRect();
-    const top = boxRect.top + Number.parseFloat(boxStyle.paddingTop);
-    const bottom = boxRect.bottom - Number.parseFloat(boxStyle.paddingBottom);
-    if (rowRect.top < top) {
-      box.scrollTop -= top - rowRect.top;
-    } else if (rowRect.bottom > bottom) {
-      box.scrollTop += rowRect.bottom - bottom;
-    }
-    const active = box.ownerDocument.activeElement;
-    if (active === selected) return;
-    if (!active?.matches(rowSelector)) return;
-    if (!box.contains(active)) return;
-    selected.focus({ preventScroll: true });
-  }, [selectedKey, filter.status, familiesReady]);
-
-  const focusRows = () => {
-    const box = body.current;
-    const target = box?.querySelector<HTMLElement>(`${rowSelector}[tabindex="0"]`);
-    (target ?? box?.querySelector<HTMLElement>("a, button"))?.focus();
-  };
-  // Up and Down on a row. The page binds the same keys to `list.step` for
-  // every other place, and it skips an event that a widget handled.
-  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.defaultPrevented) return;
-    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    if (!matchesSelector(event.target, rowSelector)) return;
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    event.preventDefault();
-    list.step(event.key === "ArrowDown" ? 1 : -1);
-  };
-
-  const filtered = filter.query.trim() !== "";
-  const defaultStatus = filter.status === defaultListFilter.status;
-  const empty = !rows.length && !comparing.length && !families;
-  const shown = families ? list.order.length : rows.length;
-  // The words of an empty list. The live region says the same words.
-  let emptyNote = "Nothing left here";
-  if (filtered) {
-    emptyNote = "No matches";
-  } else if (defaultStatus) {
-    emptyNote = "No changes";
-  }
+export function Filmstrip({ list, className }: FilmstripProps) {
+  const root = useRef<HTMLDivElement>(null);
+  const { selectedKey } = list;
+  const items = list.families ? list.families.flatMap((group) => group.items) : list.rows;
+  const inStrip = items.some((item) => item.key === selectedKey);
+  // One Tab stop, as in the list. Up and Down step through the screenshots.
+  const tabStopKey = inStrip ? selectedKey : (items[0]?.key ?? null);
+  useSelectedRow({
+    scroller: root,
+    selectedKey,
+    rowsKey: `${inStrip} ${list.filter.query}`,
+    scrollToRow: (box, row) => {
+      const boxRect = box.getBoundingClientRect();
+      const rowRect = row.getBoundingClientRect();
+      box.scrollLeft += rowRect.left - boxRect.left - (box.clientWidth - rowRect.width) / 2;
+    },
+  });
   return (
-    <Frame $p={2} className={cx(listRoot, className)}>
-      <ListField
-        list={list}
-        onLeave={focusRows}
-        onSubmit={() => {
-          const first = list.order[0];
-          if (first == null) return;
-          list.select(first);
-        }}
-      />
-      <div ref={body} onKeyDown={handleKeyDown} className={cx(scrollBox, "overflow-y-auto")}>
-        {empty && filtered && (
-          <ListNote action="Clear" onAction={() => list.setQuery("")}>
-            {emptyNote}
-          </ListNote>
-        )}
-        {empty && !filtered && defaultStatus && <ListNote>{emptyNote}</ListNote>}
-        {empty && !filtered && !defaultStatus && (
-          <ListNote action="Show changes" onAction={list.reset}>
-            {emptyNote}
-          </ListNote>
-        )}
-        {(rows.length > 0 || comparing.length > 0) && (
-          // The row window is the list of the rows, so the nav has no list of
-          // its own, and the group of the comparisons has its own list.
-          <Nav
-            list={false}
-            render={<div role="group" aria-label="Screenshots" />}
-            glider={barGlider}
-            className={cx(oneColumn, "pe-2")}
-          >
-            {rows.length > 0 && (
-              <RowWindow
-                items={rows}
-                scroller={body}
-                estimatedSize={pictureRowSize}
-                selectedKey={selectedKey}
-                tabStopKey={tabStopKey}
-              >
-                {(item) => (
-                  <ScreenshotRow
-                    item={item}
-                    form="picture"
-                    familyLabel={list.labels.get(item.family) ?? item.family}
-                    selected={item.key === selectedKey}
-                    selectedVariantKey={item.key === selectedKey ? list.selectedVariantKey : null}
-                    tabStop={item.key === tabStopKey}
-                    onSelect={list.select}
-                  />
-                )}
-              </RowWindow>
-            )}
-            {comparing.length > 0 && (
-              <NavList>
-                <NavDisclosure
-                  content={disclosureContent}
-                  open={list.comparingOpen}
-                  setOpen={list.setComparingOpen}
-                  button={
-                    <NavDisclosureButton label="Comparing">
-                      <NavSlot $kind="shortcut" className="ms-auto tabular-nums">
-                        {formatCount(comparing.length)}
-                      </NavSlot>
-                    </NavDisclosureButton>
-                  }
-                >
-                  {list.comparingOpen && (
-                    <RowWindow
-                      items={comparing}
-                      scroller={body}
-                      estimatedSize={plainRowSize}
-                      selectedKey={selectedKey}
-                      tabStopKey={tabStopKey}
-                    >
-                      {(item) => (
-                        <ScreenshotRow
-                          item={item}
-                          form="plain"
-                          familyLabel=""
-                          selected={item.key === selectedKey}
-                          selectedVariantKey={null}
-                          tabStop={item.key === tabStopKey}
-                          onSelect={list.select}
-                        />
-                      )}
-                    </RowWindow>
-                  )}
-                </NavDisclosure>
-              </NavList>
-            )}
-          </Nav>
-        )}
-        {families && list.fallback && <ListNote>{listStatusLabels.unchanged}</ListNote>}
-        {families && !list.familiesReady && <RowSkeletons form="plain" count={8} />}
-        {families && list.familiesReady && (
-          <Nav
-            render={<div role="group" aria-label="Unchanged screenshots" />}
-            glider={barGlider}
-            className={cx(oneColumn, "pe-2")}
-          >
-            {families.map((group) => {
-              const open = list.isFamilyOpen(group.family);
-              return (
-                <NavDisclosure
-                  key={group.family}
-                  content={disclosureContent}
-                  open={open}
-                  setOpen={(next) => list.setFamilyOpen(group.family, next)}
-                  button={
-                    <NavDisclosureButton label={group.label}>
-                      <NavSlot $kind="shortcut" className="ms-auto tabular-nums">
-                        {formatCount(group.items.length)}
-                      </NavSlot>
-                    </NavDisclosureButton>
-                  }
-                >
-                  {open && (
-                    <RowWindow
-                      items={group.items}
-                      scroller={body}
-                      estimatedSize={plainRowSize}
-                      selectedKey={selectedKey}
-                      tabStopKey={tabStopKey}
-                    >
-                      {(item) => (
-                        <ScreenshotRow
-                          item={item}
-                          form="plain"
-                          familyLabel={group.label}
-                          selected={item.key === selectedKey}
-                          selectedVariantKey={null}
-                          tabStop={item.key === tabStopKey}
-                          onSelect={list.select}
-                        />
-                      )}
-                    </RowWindow>
-                  )}
-                </NavDisclosure>
-              );
-            })}
-          </Nav>
-        )}
-      </div>
-      <div role="status" className="sr-only">
-        {empty ? emptyNote : formatCount(shown, "screenshot")}
-      </div>
-    </Frame>
-  );
-}
-
-export interface ScreenshotListSkeletonProps {
-  /** The number of rows. A normal pull request has 3. */
-  count?: number;
-  /** A still shape under an `ErrorBand`: nothing loads while the error shows. */
-  still?: boolean;
-  className?: string;
-}
-
-const emptyCounts = { changes: 0, "needs-review": 0, rejected: 0, approved: 0, unchanged: 0 };
-
-/**
- * The shape of the list before its run loads: the real field, which takes no
- * input yet, and one block for each part of a row.
- * @example
- * <ScreenshotListSkeleton />
- */
-export function ScreenshotListSkeleton({
-  count = 3,
-  still,
-  className,
-}: ScreenshotListSkeletonProps) {
-  return (
-    <Frame $p={2} className={cx(listRoot, className)}>
-      <ListField
-        disabled
-        list={{
-          filter: defaultListFilter,
-          counts: emptyCounts,
-          setStatus: () => {},
-          setQuery: () => {},
-        }}
-      />
-      <div className={cx(scrollBox, "overflow-hidden")}>
-        <RowSkeletons form="picture" count={count} still={still} />
-      </div>
+    <Frame
+      $p={2}
+      ref={root}
+      className={cx(
+        "relative overflow-x-auto overscroll-contain [scrollbar-width:thin]",
+        className,
+      )}
+    >
+      <Nav
+        landmark={false}
+        list={false}
+        aria-label="Screenshots"
+        scrollToCurrent={false}
+        className="mx-auto w-max"
+      >
+        <RowWindow
+          items={items}
+          scroller={root}
+          horizontal
+          estimatedSize={stripRowSize}
+          selectedKey={selectedKey}
+          tabStopKey={tabStopKey}
+        >
+          {(item) => (
+            <NavLink
+              aria-label={getRowName(item)}
+              aria-current={item.key === selectedKey ? "true" : undefined}
+              data-row={item.key}
+              tabIndex={item.key === tabStopKey ? 0 : -1}
+              item={false}
+              render={<PlaceLink itemKey={item.key} onSelect={() => list.select(item.key)} />}
+            >
+              <span className="grid min-w-0 flex-1 gap-1">
+                <Thumb item={item} className="w-full" />
+                <span className="flex min-w-0 items-center justify-between gap-2 text-xs">
+                  <NavLinkLabel $truncate text={item.label} />
+                  <StatusGlyph status={getReviewStatusName(item)} decorative />
+                </span>
+              </span>
+            </NavLink>
+          )}
+        </RowWindow>
+      </Nav>
     </Frame>
   );
 }

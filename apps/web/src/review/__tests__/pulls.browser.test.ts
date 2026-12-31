@@ -35,6 +35,11 @@ const decided = {
   workflowUrl,
 };
 
+/** The link to the pull request on GitHub. */
+function gitHubLink(page: Page) {
+  return page.getByRole("main").getByRole("link", { name: "Pull request", exact: true });
+}
+
 /** Holds a request until `release` runs. */
 function gate() {
   let release = () => {};
@@ -81,13 +86,13 @@ function failure(status: number, code: string) {
   return (route: Route) => route.fulfill({ status, json: { error: { code, reference } } });
 }
 
-/** The live region of the page. The header and a band have their own. */
+/** The live region of the page. The header and a notice have their own. */
 function liveRegion(page: Page) {
   return page.getByRole("main").locator("span[role=status].sr-only").first();
 }
 
 function steps(page: Page) {
-  return page.getByRole("list", { name: "Steps" });
+  return page.getByRole("list", { name: "Steps to the review" });
 }
 
 test("a pull-request check opens its current Visonaut review", async ({ page }) => {
@@ -167,15 +172,16 @@ test("the page names the pull request, its commit, and its attempt while it wait
 }) => {
   await serve(page, { state: "pending", ...decided });
   await page.goto(entry);
-  // The name of the heading has a space between the number and the title.
-  await expect(page.getByRole("heading", { name: `#7 ${decided.title}`, level: 1 })).toBeVisible();
-  await expect(page.getByRole("main")).toContainText("c344d23 · attempt 3");
-  await expect(page.getByRole("link", { name: "GitHub", exact: true })).toHaveAttribute(
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(decided.title);
+  for (const fact of ["#7", "c344d23", "Attempt 3"]) {
+    await expect(page.getByRole("main").getByText(fact, { exact: true })).toBeVisible();
+  }
+  await expect(gitHubLink(page)).toHaveAttribute(
     "href",
     "https://github.com/ariakit/ariakit/pull/7",
   );
-  await expect(steps(page).getByRole("listitem")).toHaveText(["Capture", "Compare", "Review"]);
-  await expect(page.getByRole("main")).toContainText("Opens when ready");
+  await expect(steps(page).getByRole("listitem")).toHaveText([/^Capture/, /^Compare/, /^Review/]);
+  await expect(steps(page)).toContainText("This page opens the review when it is ready.");
   await expect(liveRegion(page)).toHaveText("Waiting for screenshots.");
   // The loading text of before is gone.
   await expect(page.getByText("Finding this pull request")).toHaveCount(0);
@@ -215,13 +221,14 @@ test("one failed poll keeps the waiting state, and the page tries again after a 
   expect(lookup.requests()).toBe(1);
   lookup.reply(failure(500, "internal_error"));
   await page.clock.fastForward(15 * second);
-  const band = page.getByRole("status").filter({ hasText: "Could not refresh the pull request" });
-  // The band has the answer of the failed read. The timer of the longer wait
+  const notice = page.getByRole("status").filter({ hasText: "The state can be out of date" });
+  // The notice has the answer of the failed read. The timer of the longer wait
   // exists then.
-  await expect(band).toBeVisible();
+  await expect(notice).toBeVisible();
   expect(lookup.requests()).toBe(2);
   await expect(steps(page)).toBeVisible();
-  await expect(page.getByRole("main")).toContainText("The service is temporarily unavailable.");
+  await expect(notice).toContainText("The service is temporarily unavailable.");
+  await expect(notice).toContainText(`Reference: ${reference}`);
   await expect(liveRegion(page)).toHaveText("Waiting for screenshots.");
   // The normal wait passes twice, and no read starts.
   await page.clock.fastForward(30 * second);
@@ -230,7 +237,7 @@ test("one failed poll keeps the waiting state, and the page tries again after a 
   lookup.reply((route) => route.fulfill({ json: answer({ state: "pending", ...decided }) }));
   await page.clock.fastForward(15 * second);
   await expect.poll(() => lookup.requests()).toBe(3);
-  await expect(band).toHaveCount(0);
+  await expect(notice).toHaveCount(0);
   await expect(steps(page)).toBeVisible();
 });
 
@@ -249,9 +256,7 @@ async function serveNumbered(page: Page, check = () => "") {
     });
   });
   const answered = async (requests: number) => {
-    await expect(page.getByRole("heading", { level: 1 })).toHaveAccessibleName(
-      `#7 Read ${requests}`,
-    );
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(`Read ${requests}`);
     expect(lookup.requests()).toBe(requests);
   };
   return { lookup, answered };
@@ -264,31 +269,30 @@ test("a check that stays pending for 1 hour gets no more reads until Check again
   const { lookup, answered } = await serveNumbered(page);
   await page.goto(entry);
   await answered(1);
-  // The title of the band. The live region says "Stopped checking." too.
-  const band = page.getByText("Stopped checking", { exact: true });
+  const notice = page.getByRole("status").filter({ hasText: "This page stopped checking" });
   // A jump fires the timer of the next read one time.
   await page.clock.fastForward(59 * 60 * second);
   await answered(2);
-  await expect(band).toHaveCount(0);
+  await expect(notice).toHaveCount(0);
   await page.clock.fastForward(60 * second);
   await answered(3);
-  await expect(band).toBeVisible();
+  await expect(notice).toBeVisible();
   await expect(liveRegion(page)).toHaveText("Stopped checking.");
-  await expect(page.getByRole("main")).toContainText("the capture is still pending after 1 hour");
+  await expect(notice).toContainText("The capture is still pending after 1 hour.");
   await expect(steps(page)).toBeVisible();
   await page.clock.fastForward(5 * 60 * second);
   await page.waitForTimeout(150);
   expect(lookup.requests()).toBe(3);
   await page.getByRole("button", { name: "Check again" }).click();
   await answered(4);
-  await expect(band).toHaveCount(0);
+  await expect(notice).toHaveCount(0);
   await expect(liveRegion(page)).toHaveText("Waiting for screenshots.");
   // The new wait reads again after the normal time.
   await page.clock.fastForward(15 * second);
   await answered(5);
 });
 
-test("a read that fails after 1 hour keeps its band and tries again", async ({ page }) => {
+test("a read that fails after 1 hour keeps its notice and tries again", async ({ page }) => {
   await page.clock.install();
   const { lookup, answered } = await serveNumbered(page);
   await page.goto(entry);
@@ -297,18 +301,18 @@ test("a read that fails after 1 hour keeps its band and tries again", async ({ p
   await answered(2);
   lookup.reply(failure(500, "internal_error"));
   await page.clock.fastForward(60 * second);
-  const failed = page.getByText("Could not refresh the pull request", { exact: true });
-  // The band has the answer of the failed read. The timer of the longer wait
+  const failed = page.getByText("The state can be out of date", { exact: true });
+  // The notice has the answer of the failed read. The timer of the longer wait
   // exists then.
   await expect(failed).toBeVisible();
-  await expect(page.getByText("Stopped checking", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("This page stopped checking", { exact: true })).toHaveCount(0);
   await expect(liveRegion(page)).toHaveText("Waiting for screenshots.");
   // The next read works, and the page stops after it.
   lookup.reply((route) => route.fulfill({ json: answer({ state: "pending", title: "Read 4" }) }));
   await page.clock.fastForward(45 * second);
   await answered(4);
   await expect(failed).toHaveCount(0);
-  await expect(page.getByText("Stopped checking", { exact: true })).toBeVisible();
+  await expect(page.getByText("This page stopped checking", { exact: true })).toBeVisible();
 });
 
 test("a newer check of the pull request starts a new wait of 1 hour", async ({ page }) => {
@@ -326,7 +330,7 @@ test("a newer check of the pull request starts a new wait of 1 hour", async ({ p
   // 1 hour after the first read, the newer check is 10 minutes old.
   await page.clock.fastForward(10 * 60 * second);
   await answered(4);
-  await expect(page.getByText("Stopped checking", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("This page stopped checking", { exact: true })).toHaveCount(0);
   await page.clock.fastForward(15 * second);
   await answered(5);
 });
@@ -353,7 +357,7 @@ test("a hidden tab sends no lookup, and a return to the tab reads again", async 
   await expect.poll(() => lookup.requests()).toBe(2);
 });
 
-test("Check again is busy while its read runs", async ({ page }) => {
+test("Check again is off and says so while its read runs", async ({ page }) => {
   await page.clock.install();
   const lookup = await serve(page, { state: "pending" });
   await page.goto(entry);
@@ -364,13 +368,15 @@ test("Check again is busy while its read runs", async ({ page }) => {
     return route.fulfill({ json: answer({ state: "pending" }) });
   });
   const button = page.getByRole("button", { name: "Check again" });
+  const busyButton = page.getByRole("button", { name: "Checking…" });
   await button.click();
   await expect.poll(() => lookup.requests()).toBe(2);
-  await expect(button).toHaveAttribute("aria-busy", "true");
-  await expect(button).toBeDisabled();
+  await expect(busyButton).toBeDisabled();
+  // The button stays in the tab order, so the person keeps the focus.
+  await expect(busyButton).toBeFocused();
   held.release();
-  await expect(button).not.toHaveAttribute("aria-busy", "true");
   await expect(button).toBeEnabled();
+  await expect(button).toBeFocused();
   expect(lookup.requests()).toBe(2);
 });
 
@@ -379,11 +385,10 @@ test("a failed capture names the workflow of the attempt and has nothing to chec
 }) => {
   await serve(page, { state: "failed", ...decided });
   await page.goto(entry);
-  const band = page.getByRole("status").filter({ hasText: /^Capture failed$/ });
-  await expect(band).toBeVisible();
+  await expect(page.getByRole("heading", { name: "The capture failed", level: 2 })).toBeVisible();
   await expect(liveRegion(page)).toHaveText("Capture failed.");
-  await expect(page.getByRole("main")).toContainText("rerun the visual tests in CI");
-  await expect(page.getByRole("link", { name: "Open workflow" })).toHaveAttribute(
+  await expect(page.getByRole("main")).toContainText("Run the visual tests again in the CI.");
+  await expect(page.getByRole("link", { name: "Open the workflow" })).toHaveAttribute(
     "href",
     workflowUrl,
   );
@@ -394,7 +399,7 @@ test("a failed capture names the workflow of the attempt and has nothing to chec
 test("a failed capture with no attempt opens the workflows of the repository", async ({ page }) => {
   await serve(page, { state: "failed" });
   await page.goto(entry);
-  await expect(page.getByRole("link", { name: "Open workflow" })).toHaveAttribute(
+  await expect(page.getByRole("link", { name: "Open the workflow" })).toHaveAttribute(
     "href",
     "https://github.com/ariakit/ariakit/actions",
   );
@@ -405,9 +410,11 @@ test("a replaced attempt says that it has no review and has nothing to check aga
 }) => {
   await serve(page, { state: "replaced", ...decided });
   await page.goto(entry);
-  await expect(page.getByRole("main")).toContainText("Replaced");
+  await expect(
+    page.getByRole("heading", { name: "This attempt was replaced", level: 2 }),
+  ).toBeVisible();
   await expect(page.getByRole("main")).toContainText(
-    "The run closed before its screenshots were complete.",
+    "It closed before its screenshots were complete.",
   );
   await expect(liveRegion(page)).toHaveText("This attempt has no review.");
   await expect(page.getByRole("button", { name: "Check again" })).toHaveCount(0);
@@ -420,24 +427,23 @@ test("a pull request with no capture to wait for needs no check again", async ({
     page.getByRole("heading", { name: "No visual review needed", level: 2 }),
   ).toBeVisible();
   await expect(page.getByRole("main")).toContainText(
-    "No screenshots were captured for this pull request",
+    "This pull request changes nothing that a screenshot can show.",
   );
   await expect(page.getByRole("button", { name: "Check again" })).toHaveCount(0);
   await expect(liveRegion(page)).toHaveText("No visual review needed.");
 });
 
-test("a failed first lookup shows the cause and the Error ID, and Try again recovers", async ({
+test("a failed first lookup shows the cause and the reference, and Try again recovers", async ({
   page,
 }) => {
   await page.clock.install();
   const lookup = await serve(page, failure(500, "internal_error"));
   await page.goto(entry);
-  const title = page.getByRole("alert").filter({ hasText: "Could not load the pull request" });
-  await expect(title).toBeVisible();
-  await expect(page.getByRole("main")).toContainText("The service is temporarily unavailable.");
-  await expect(page.getByRole("button", { name: `Error ID ${reference}. Copy` })).toBeVisible();
-  // The page keeps its shape under the band, and the shape does not pulse.
-  await expect(page.getByRole("heading", { level: 1 })).toContainText("#7");
+  const notice = page.getByRole("alert").filter({ hasText: "The pull request did not load" });
+  await expect(notice).toBeVisible();
+  await expect(notice).toContainText("The service is temporarily unavailable.");
+  await expect(notice).toContainText(`Reference: ${reference}`);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Pull request #7");
   // No read starts on its own after a failed first lookup.
   await page.clock.fastForward(120 * second);
   await page.waitForTimeout(150);
@@ -445,7 +451,7 @@ test("a failed first lookup shows the cause and the Error ID, and Try again reco
   lookup.reply((route) => route.fulfill({ json: answer({ state: "pending" }) }));
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(steps(page)).toBeVisible();
-  await expect(title).toHaveCount(0);
+  await expect(notice).toHaveCount(0);
 });
 
 test("a check that is not found says so, and the page links to GitHub only when it knows the repository", async ({
@@ -467,12 +473,11 @@ test("a check that is not found says so, and the page links to GitHub only when 
   await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
   // This 404 carries no repository, so a direct load has none and no link. A 404
   // that carries it shows the link (see `pulls-poll.browser.test.ts`).
-  await expect(page.getByRole("link", { name: "GitHub", exact: true })).toHaveCount(0);
+  await expect(gitHubLink(page)).toHaveCount(0);
   // A page that came from the Queue knows the repository.
   await page.goto(`${fixture}?entry=${encodeURIComponent("/")}`);
-  await expect(page.getByRole("heading", { name: "Queue", level: 1 })).toBeVisible();
   await expect(
-    page.getByRole("banner").getByRole("link", { name: "ariakit/ariakit" }),
+    page.getByRole("heading", { name: "Everything is reviewed", level: 1 }),
   ).toBeVisible();
   await page.evaluate(() =>
     window.fixtureRouter.navigate({
@@ -481,7 +486,7 @@ test("a check that is not found says so, and the page links to GitHub only when 
       search: { check: undefined },
     }),
   );
-  await expect(page.getByRole("link", { name: "GitHub", exact: true })).toHaveAttribute(
+  await expect(gitHubLink(page)).toHaveAttribute(
     "href",
     "https://github.com/ariakit/ariakit/pull/7",
   );
@@ -492,11 +497,9 @@ test("the open account menu adds no second h1 to the page", async ({ page }) => 
   await serve(page, { state: "pending", ...decided });
   await page.goto(entry);
   await expect(steps(page)).toBeVisible();
-  await page.getByRole("button", { name: "Account menu", exact: true }).click();
-  const menu = page.getByRole("dialog");
-  await expect(menu.getByRole("heading", { level: 2 })).toBeVisible();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveAccessibleName(`#7 ${decided.title}`);
+  await page.getByRole("button", { name: /^Account menu/ }).click();
+  await expect(page.getByRole("menu", { name: "Account" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText([decided.title]);
 });
 
 test("a PR deep link preserves its path through sign-in", async ({ page }) => {

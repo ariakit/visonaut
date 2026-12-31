@@ -1,0 +1,237 @@
+/* ui-selected reads the state from the element or from a native input in a
+   label, so every host shares these rules. */
+@utility ui-segment-base {
+  @variant ui-base {
+    /* The ring is 2px wide. Where the padding of the group has no room for it,
+       it moves inside the segment, so a group that scrolls doesn't clip it. */
+    outline-offset: min(1px, var(--segment-inset, 3px) - 2px);
+
+    @variant forced-colors {
+      /* The wider ring of segmentClass covers the edge that marks the selected
+         segment. */
+      outline-offset: min(1px, var(--segment-inset, 3px) * 2 - 4px);
+    }
+  }
+
+  /* The color of the ring contrasts with the surface around the segment, not
+     with the selected surface. Where the padding of the group leaves no gap
+     between the two, draw one inside the segment, in the color of that
+     surface. */
+  @variant ui-focus-visible-within {
+    /* A glider group reads this too, because it clears the other shadows. */
+    --segment-focus-gap: 0 0 0 max(0px, 3px - var(--segment-inset, 3px)) var(--ak-layer-parent);
+    @apply inset-shadow-(--segment-focus-gap);
+  }
+
+  @variant not-ui-selected {
+    /* Only the selected segment paints at rest. Hover restores the layer. */
+    background-color: transparent;
+
+    @variant ui-hover {
+      background-color: var(--ak-layer);
+    }
+  }
+}
+
+@utility ui-segment--selected-shadow {
+  @variant ui-selected {
+    @apply shadow-[0_0_0_0.5px_oklch(0_0_0/calc(0.1*var(--segment-surface,1))),0_1px_3px_oklch(0_0_0/calc(0.12*var(--segment-surface,1)))];
+  }
+
+  @variant ak-dark {
+    @variant ui-selected {
+      @apply shadow-[0_0_0_0.5px_oklch(0_0_0/calc(0.3*var(--segment-surface,1))),0_1px_3px_oklch(0_0_0/calc(0.3*var(--segment-surface,1)))];
+    }
+  }
+}
+
+@utility ui-control-separator {
+  @apply transition-opacity duration-200 ease-out;
+  @apply border-e-(length:--border-width);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  --border-width: calc(var(--width) * 1px);
+  /* The space between the mark and each control beside it, in a row where the
+     separator closes the padding of the group. */
+  --separator-clearance: calc(
+    var(--group-gap, 0px) - (var(--ak-frame-padding, 0px) + var(--border-width)) / 2 -
+      var(--separator-lean, 0px)
+  );
+  height: var(--size);
+  margin-inline: calc(calc((var(--ak-frame-padding, 0px) + var(--border-width)) / 2) * -1);
+
+  .ui-vertical > & {
+    display: none;
+  }
+
+  &:where(.ui-control-separator--kind-slash) {
+    /* The skew moves the ends of the slash toward the controls beside it. */
+    @apply -skew-15;
+    border-radius: calc(var(--radius) * infinity);
+    /* A stretched slash has no size, so this assumes a row of about two
+       lines. */
+    --separator-lean: calc(tan(15deg) * var(--size, 2lh) / 2);
+  }
+
+  &:where(.ui-control-separator--kind-chevron) {
+    @apply border-t-(length:--border-width);
+    /* Reverse the chevron rotation and optical offset in RTL rows. */
+    @apply scale-50 -translate-x-1/10;
+    border-start-end-radius: calc(var(--radius) * 0.5);
+    --border-width: calc(var(--width) * 2px) !important;
+    aspect-ratio: 1 / 1;
+    rotate: 45deg;
+
+    @variant rtl {
+      @apply translate-x-1/10;
+      rotate: calc(45deg * -1);
+    }
+  }
+
+  &:where(.ui-control-separator--size-xs) {
+    --size: 1cap;
+    align-self: center;
+  }
+
+  /* Reduce opacity as stroke width grows. Chevrons need a stronger edge; both
+     formulas stay positive across the supported widths. */
+  &:where(.ui-control-separator--edge) {
+    &:is(.ui-control-separator--kind-chevron) {
+      @apply ak-edge-alpha-[calc((64-var(--width)*12)/100)];
+    }
+  }
+
+  &:where(.ui-control-separator--size-sm) {
+    --size: 1em;
+    align-self: center;
+  }
+
+  &:where(.ui-control-separator--size-md) {
+    --size: 1lh;
+    align-self: center;
+  }
+
+  &:where(.ui-control-separator--size-full) {
+    align-self: stretch;
+    margin-inline: 0;
+    margin-block: calc(var(--ak-frame-padding, 0px) * -1);
+  }
+
+  &:where(.ui-control-separator--shy-auto) {
+    /* The opacity is 0 with 2px of space or less, and 1 otherwise. Without a
+       value, the rules have no effect. tan(atan2(a,b)) divides lengths where
+       Firefox calc() cannot. */
+    --separator-shy-opacity: clamp(
+      0,
+      tan(atan2(calc(var(--separator-clearance) - 2px), 1px)) * 1000,
+      1
+    );
+  }
+
+  /* Hide adjacent separators immediately but delay their return to avoid
+     flicker across gaps. Testing gaps with :has(:hover) makes Chrome restyle
+     the whole group and more on each hover. Lists handle this separately
+     because hovering any descendant hovers its list item. */
+  &:where(.ui-control-separator--shy) {
+    :where(:is(.ui-control-group:hover)) & {
+      transition-delay: 150ms;
+    }
+
+    &:not(:is(li)) {
+      @variant ui-adjacent-hover {
+        opacity: var(--separator-shy-opacity);
+        transition-delay: 0ms;
+      }
+
+      @variant ui-adjacent-selected {
+        opacity: var(--separator-shy-opacity);
+        transition-delay: 0ms;
+      }
+
+      @variant ui-adjacent-focus-visible {
+        opacity: var(--separator-shy-opacity);
+        transition-delay: 0ms;
+      }
+    }
+  }
+}
+
+@utility ui-control-bar {
+  --bar-gap: var(--control-bar-gap, 0px);
+  inset-inline-start: var(--bar-inset);
+  inset-inline-end: var(--bar-inset);
+  height: var(--bar);
+
+  .ui-vertical > .ui-control > & {
+    top: var(--bar-inset);
+    bottom: var(--bar-inset);
+    height: auto;
+    width: var(--bar);
+  }
+
+  &:where(.ui-control-bar--side-end) {
+    top: calc(100% + var(--control-border, 0px) + var(--bar-offset));
+
+    .ui-vertical > .ui-control > & {
+      inset-inline-end: auto;
+      inset-inline-start: calc(100% + var(--control-border, 0px) + var(--bar-offset));
+    }
+  }
+
+  &:where(.ui-control-bar--side-start) {
+    bottom: calc(100% + var(--control-border, 0px) + var(--bar-offset));
+
+    .ui-vertical > .ui-control > & {
+      inset-inline-start: auto;
+      inset-inline-end: calc(100% + var(--control-border, 0px) + var(--bar-offset));
+    }
+  }
+}
+
+@utility ui-button {
+  &:not(:is(button)) {
+    @apply select-none;
+  }
+
+  @variant ui-base {
+    /* Zero specificity lets cursor utilities win regardless of Tailwind's rule
+       order. */
+    cursor: pointer;
+  }
+}
+
+@utility ui-button-label {
+  &[data-text] {
+    @variant before {
+      /* A zero-height copy of data-text at the selected weight sets the label
+         width, so the control keeps its size when it becomes selected. */
+      @apply content-[attr(data-text)] font-adaptive;
+      display: block;
+      height: 0;
+      overflow: hidden;
+      visibility: hidden;
+    }
+
+    @variant group-ui-selected/control {
+      @variant ui-base {
+        /* Zero specificity lets a weight class on the label win in every
+           state. */
+        @apply font-adaptive;
+      }
+    }
+  }
+
+  &:where(.ui-button-label--grow-false) {
+    /* A label in a content column keeps the start of the column. */
+    .ui-control > & {
+      &[data-text] {
+        @variant ui-base {
+          /* Zero specificity lets an alignment class on the label win. */
+          text-align: center;
+        }
+      }
+    }
+  }
+}

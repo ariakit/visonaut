@@ -182,7 +182,6 @@ settings:
   excludeLinksFromLockfile: false
 
 patchedDependencies:
-  '@ariakit/tailwind@0.2.11': 7f9dd8529c6e3af9106fd6121096d33c3545b5ff89aec8d33b53cc48d8c1978d
   '@changesets/apply-release-plan@8.1.1': 4cc5701c4fc577c33794ce6f4a2b288903f1867d14f75857145541b3ee03f89e
 
 importers:
@@ -232,26 +231,26 @@ importers:
   apps/web:
     dependencies:
       '@ariakit/react':
-        specifier: 0.4.44
-        version: 0.4.44(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        specifier: 0.4.46
+        version: 0.4.46(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@ariakit/react-components':
-        specifier: 0.7.3
-        version: 0.7.3(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        specifier: 0.8.1
+        version: 0.8.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@ariakit/react-utils':
-        specifier: 0.2.9
-        version: 0.2.9(react@19.3.1)
-      '@ariakit/tailwind':
         specifier: 0.2.11
-        version: 0.2.11(patch_hash=7f9dd8529c6e3af9106fd6121096d33c3545b5ff89aec8d33b53cc48d8c1978d)(tailwindcss@4.3.5)
+        version: 0.2.11(react@19.3.1)
+      '@ariakit/tailwind':
+        specifier: 0.3.1
+        version: 0.3.1(tailwindcss@4.3.5)
       '@ariakit/utils':
-        specifier: 0.2.3
-        version: 0.2.3
-      '@fontsource-variable/inter':
-        specifier: 5.3.2
-        version: 5.3.2
-      '@fontsource-variable/jetbrains-mono':
-        specifier: 5.3.1
-        version: 5.3.1
+        specifier: 0.2.5
+        version: 0.2.5
+      '@fontsource-variable/geist':
+        specifier: 6.0.1
+        version: 6.0.1
+      '@fontsource-variable/geist-mono':
+        specifier: 6.0.1
+        version: 6.0.1
       '@tanstack/react-router':
         specifier: 1.171.0
         version: 1.171.0(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -277,8 +276,8 @@ importers:
         specifier: 0.7.5
         version: 0.7.5
       lucide-react:
-        specifier: 1.93.0
-        version: 1.93.0(@types/react@19.3.4)(react@19.3.1)
+        specifier: 1.96.0
+        version: 1.96.0(@types/react@19.3.4)(react@19.3.1)
       react:
         specifier: 19.3.1
         version: 19.3.1
@@ -473,41 +472,41 @@ importers:
 
 packages:
 
-  '@ariakit/components@0.1.16':
-    resolution: {integrity: sha512-c7Si9XlYxietoHb63ibgJCDNim30w6pMeGT3Pps9nJ7YS1rffCf+Y/YpqJYOlZ7BNQFk/qg3+1PvZc9kwH/DBw==}
+  '@ariakit/components@0.1.18':
+    resolution: {integrity: sha512-vBs85HKU7+Xnp7pJdA3brLcFJlYtEdRUwIVxV9nPgIVlxZPEEfMQwBypkamllO33l1LcpRKxxYiTPwPuL0Faeg==}
 
-  '@ariakit/react-components@0.7.3':
-    resolution: {integrity: sha512-zKxdn+QbSxk2kPYurCH1FZYjJ8IVQxMYcDPxV6u2+JjmsmaCC6BZ0QCmxJ5BVPvCxc7A2zSkIDO1Fw4+OWOvJA==}
+  '@ariakit/react-components@0.8.1':
+    resolution: {integrity: sha512-PiSdx6XYpIHz6PEcw2VsE7VCzMQk/n1IiZdb9ssNdFl+/QV7geMKnpGfvWEcfKb6xdi1Gs1I3uIH/pT9p1sEVQ==}
     peerDependencies:
       react: ^17.0.0 || ^18.0.0 || ^19.0.0
       react-dom: ^17.0.0 || ^18.0.0 || ^19.0.0
 
-  '@ariakit/react-store@0.1.14':
-    resolution: {integrity: sha512-guEnGSPKvAzgNIOudhs3h6WvJQQVOSXDqvKg5+rtGTkoPfI6A5rjZTDdF50D0ej7T5JLG08lCFNmfbzrT0KBEQ==}
+  '@ariakit/react-store@0.1.16':
+    resolution: {integrity: sha512-3g8NydCEZVx5gGAYyOsPp7BDlmTMqkbLFyPqXfWFjU5kxfHuMEYdGlghJiN3MgV4w4ON9u2wcmBjywNkPm3HAA==}
     peerDependencies:
       react: ^17.0.0 || ^18.0.0 || ^19.0.0
 
-  '@ariakit/react-utils@0.2.9':
-    resolution: {integrity: sha512-BHGU4MzRqCbeNoyXqCfsgCU8h8tgz6aBN1wZP2uJhpunlPlUh4itVRw6z4X/8T1tXhGGlLK9nU5PQGZx0QvuiA==}
+  '@ariakit/react-utils@0.2.11':
+    resolution: {integrity: sha512-j90Zjr0G1+GNvDfeqPAqsUrDSLeXd16RCW1itEbBHao4SLporNqv8H5BxZnS8zt66Ez/NUSdnmWTqWbDVS+geA==}
     peerDependencies:
       react: ^17.0.0 || ^18.0.0 || ^19.0.0
 
-  '@ariakit/react@0.4.44':
-    resolution: {integrity: sha512-Spkk2nX/O6O8iVfv+Z4x8gjga+iXex4aRQpm8UyKiv2qvptW5am2/sXEus829mGTEhSTurSgiOBKtin4oTANUA==}
+  '@ariakit/react@0.4.46':
+    resolution: {integrity: sha512-NPrUzgoWzWAfaH3Zc+VRwonTxcYqVo4gj1WyboEwIkcrik3PfF9mp8q8Oaog8aINbe0Gf9P3XFuYgTF019u3og==}
     peerDependencies:
       react: ^17.0.0 || ^18.0.0 || ^19.0.0
       react-dom: ^17.0.0 || ^18.0.0 || ^19.0.0
 
-  '@ariakit/store@0.1.12':
-    resolution: {integrity: sha512-Kdn1Q4b/E+TRUaakvLgjLsvcKtBhzB4sU6wu461ExVRmwNJE7N4yK8+Oljz211CFt2cwhuVEtkrki63CejJWiw==}
+  '@ariakit/store@0.1.14':
+    resolution: {integrity: sha512-NRuKklfl+3Sl8yURT8etNSQw72nmT5qYTx6K+9v0sL55AI8gRPx/zLI/X4qf993z1TcbWd6jRokU7/eIgBd/HA==}
 
-  '@ariakit/tailwind@0.2.11':
-    resolution: {integrity: sha512-EPzWlihVAwj2XmUvjynwgTmk+KZRKYrEDoZ5Qk6HHuvP+XM7S4BSabHyD3NSEFaxjheQzLdvnqJQhTY+nF7j7g==}
+  '@ariakit/tailwind@0.3.1':
+    resolution: {integrity: sha512-Sz0Bgao2ILDll4EfSvYmWJ03nNh58woFyfIsBPwpXC1OSLY1sBl7uPFgOBmhonIVRTCF4yWYTwxSKCRXdpTxRg==}
     peerDependencies:
       tailwindcss: ^4.0.3
 
-  '@ariakit/utils@0.2.3':
-    resolution: {integrity: sha512-kdXn5ZtDngEIJAJ878WMeNYc+FZ3+XVc4FckuJlRpAXAVWX5ymDzSQ/UqAr4Y1YWPc9MbT90F8o+WVhiOyVN9Q==}
+  '@ariakit/utils@0.2.5':
+    resolution: {integrity: sha512-niRVUmmvZysaU1T3PK8sokHKJgX8P2E4Z+T1k77IJK7pfI/sSi0p2S4qoGc+FmFtqtHwIv6X2j/qMuPn0IH70w==}
 
   '@babel/code-frame@7.29.20':
     resolution: {integrity: sha512-ftjFDL2cqMzvvK/x59SijatQjZM4E3T3bPdE7SyLerjEKvoVwQ6KZHGNqadPM75GWCIWNf6oH5HhF+0zP1bVIA==}
@@ -986,20 +985,11 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@floating-ui/core@1.8.1':
-    resolution: {integrity: sha512-ICELHXRERaMRzWhB8/3NbOyS+2C/bCmb1xblaZnXoI8Uv5L1vRLtw7ZHKKWC3OXstsWfBxQQRYFWnJbE4pR1lA==}
+  '@fontsource-variable/geist-mono@6.0.1':
+    resolution: {integrity: sha512-Co7agl6kVwqt2vxr8w+FNJ00PeGAwctARJOR4zEVJfQwRxIl88ZZ65CmnUhDABkdnWKF3JLh1hLUYXQCiBc8JA==}
 
-  '@floating-ui/dom@1.8.1':
-    resolution: {integrity: sha512-KNnegGZCJPfvsRRI8EdkX2iV2VLeUgpRg2H7kN4a7YlYLHP1bT3KtN9PDMVdHRbKVSNiZTtyo+fLuVWFJ+RvxQ==}
-
-  '@floating-ui/utils@0.2.13':
-    resolution: {integrity: sha512-5dSoJ3TQsGLtUbvINWs/cpQv8VIzMF7s3axJYsYdhE7D8CFVwT60c3RTEuXZVCmwlIp36dqaeBQ5mvy4c0A2jg==}
-
-  '@fontsource-variable/inter@5.3.2':
-    resolution: {integrity: sha512-uCZvVMkXSHx/ZIfx4ahVFFH1iyI+Lm2utPI5X12NXXfoAjWBm50tC6N9clm5vBrAl0Fm0sa5Vrnr1qYGcEs67A==}
-
-  '@fontsource-variable/jetbrains-mono@5.3.1':
-    resolution: {integrity: sha512-vMT6GZLekHGSS+WxmiIcIiA7rStudDPKVMNezDVonS/8cVB12vyF0bhGAHWWBJuTq4c8VYf36/N+eMLhlPsQBg==}
+  '@fontsource-variable/geist@6.0.1':
+    resolution: {integrity: sha512-4/ativG71vj54y7bqfHT6PvSzTmKAIQSg8h9ESi0PeSIdCzwrlrcGW/H9P3yE9UkJ3V1ef6U5XSqrZyKzYzgYw==}
 
   '@img/colour@1.1.0':
     resolution: {integrity: sha512-Td76q7j57o/tLVdgS746cYARfSyxk8iEfRxewL9h4OMzYhbW4TAcppl0mT4eyqXddh6L/jwoM75mo7ixa/pCeQ==}
@@ -2592,8 +2582,8 @@ packages:
   lru-cache@5.1.1:
     resolution: {integrity: sha512-KpNARQA3Iwv+jTA0utUVVbrh+Jlrr1Fv0e56GGzAFOXN7dk/FviaDW8LHmK52DlcH4WP2n6gI8vN1aesBFgo9w==}
 
-  lucide-react@1.93.0:
-    resolution: {integrity: sha512-/G3G0jHhAYLAvx693YoDupWHSZlheTIF66t25dnhxi8vfd2DrT6DcsuF1toZyst6iQLLGDp15Q6PKDb7tdwoyQ==}
+  lucide-react@1.96.0:
+    resolution: {integrity: sha512-ctA7nWIg+xWPGZZDZbvoQuwelmaE0jFLu4NDujKRCLvIH49gV7K/IC0ed+B45YeKo3Gxkd7cEnbups/9k07hhw==}
     peerDependencies:
       '@types/react': '*'
       react: ^16.5.1 || ^17.0.0 || ^18.0.0 || ^19.0.0
@@ -3313,51 +3303,51 @@ packages:
 
 snapshots:
 
-  '@ariakit/components@0.1.16':
+  '@ariakit/components@0.1.18':
     dependencies:
-      '@ariakit/store': 0.1.12
-      '@ariakit/utils': 0.2.3
+      '@ariakit/store': 0.1.14
+      '@ariakit/utils': 0.2.5
 
-  '@ariakit/react-components@0.7.3(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+  '@ariakit/react-components@0.8.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
-      '@ariakit/components': 0.1.16
-      '@ariakit/react-store': 0.1.14(react@19.3.1)
-      '@ariakit/react-utils': 0.2.9(react@19.3.1)
-      '@ariakit/store': 0.1.12
-      '@ariakit/utils': 0.2.3
-      '@floating-ui/dom': 1.8.1
+      '@ariakit/components': 0.1.18
+      '@ariakit/react-store': 0.1.16(react@19.3.1)
+      '@ariakit/react-utils': 0.2.11(react@19.3.1)
+      '@ariakit/store': 0.1.14
+      '@ariakit/utils': 0.2.5
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
+      use-sync-external-store: 1.7.0(react@19.3.1)
 
-  '@ariakit/react-store@0.1.14(react@19.3.1)':
+  '@ariakit/react-store@0.1.16(react@19.3.1)':
     dependencies:
-      '@ariakit/react-utils': 0.2.9(react@19.3.1)
-      '@ariakit/store': 0.1.12
-      '@ariakit/utils': 0.2.3
+      '@ariakit/react-utils': 0.2.11(react@19.3.1)
+      '@ariakit/store': 0.1.14
+      '@ariakit/utils': 0.2.5
       react: 19.3.1
       use-sync-external-store: 1.7.0(react@19.3.1)
 
-  '@ariakit/react-utils@0.2.9(react@19.3.1)':
+  '@ariakit/react-utils@0.2.11(react@19.3.1)':
     dependencies:
-      '@ariakit/store': 0.1.12
-      '@ariakit/utils': 0.2.3
+      '@ariakit/store': 0.1.14
+      '@ariakit/utils': 0.2.5
       react: 19.3.1
 
-  '@ariakit/react@0.4.44(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+  '@ariakit/react@0.4.46(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
-      '@ariakit/react-components': 0.7.3(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@ariakit/react-components': 0.8.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
 
-  '@ariakit/store@0.1.12':
+  '@ariakit/store@0.1.14':
     dependencies:
-      '@ariakit/utils': 0.2.3
+      '@ariakit/utils': 0.2.5
 
-  '@ariakit/tailwind@0.2.11(patch_hash=7f9dd8529c6e3af9106fd6121096d33c3545b5ff89aec8d33b53cc48d8c1978d)(tailwindcss@4.3.5)':
+  '@ariakit/tailwind@0.3.1(tailwindcss@4.3.5)':
     dependencies:
       tailwindcss: 4.3.5
 
-  '@ariakit/utils@0.2.3': {}
+  '@ariakit/utils@0.2.5': {}
 
   '@babel/code-frame@7.29.20':
     dependencies:
@@ -3788,20 +3778,9 @@ snapshots:
   '@esbuild/win32-x64@0.28.2':
     optional: true
 
-  '@floating-ui/core@1.8.1':
-    dependencies:
-      '@floating-ui/utils': 0.2.13
+  '@fontsource-variable/geist-mono@6.0.1': {}
 
-  '@floating-ui/dom@1.8.1':
-    dependencies:
-      '@floating-ui/core': 1.8.1
-      '@floating-ui/utils': 0.2.13
-
-  '@floating-ui/utils@0.2.13': {}
-
-  '@fontsource-variable/inter@5.3.2': {}
-
-  '@fontsource-variable/jetbrains-mono@5.3.1': {}
+  '@fontsource-variable/geist@6.0.1': {}
 
   '@img/colour@1.1.0': {}
 
@@ -5042,7 +5021,7 @@ snapshots:
     dependencies:
       yallist: 3.1.1
 
-  lucide-react@1.93.0(@types/react@19.3.4)(react@19.3.1):
+  lucide-react@1.96.0(@types/react@19.3.4)(react@19.3.1):
     dependencies:
       react: 19.3.1
     optionalDependencies:

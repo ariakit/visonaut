@@ -1,6 +1,5 @@
-// The one row of a run, for the Queue, History, and the pull request page:
-// two lines with the review progress at the end. A row has only the fields
-// that `GET /api/runs` sends.
+// The words of a run, its review progress, and the one table of runs. It has
+// only the fields that `GET /api/runs` sends.
 
 import { Link } from "@tanstack/react-router";
 import { runClosedReasonWords, runClosedWords } from "@visonaut/protocol";
@@ -8,25 +7,24 @@ import { cx } from "clava";
 import { Fragment } from "react";
 import type { ReactNode } from "react";
 import type { DashboardRun } from "../../api/dashboard.ts";
+import { Badge } from "../ui/badge.tsx";
+import { Button, ButtonLabel } from "../ui/button.tsx";
+import { Layer } from "../ui/layer.tsx";
+import { Skeleton, SkeletonBox, SkeletonCircle, SkeletonLine } from "../ui/skeleton.tsx";
 import {
-  Button,
-  ButtonContent,
-  ButtonDescription,
-  ButtonGroup,
-  ButtonLabel,
-  ButtonSlot,
-} from "../ariakit/components/button.ariakit.react.tsx";
-import type { ButtonProps } from "../ariakit/components/button.ariakit.react.tsx";
-import { Frame } from "../ariakit/components/frame.ariakit.react.tsx";
-import type { FrameProps } from "../ariakit/components/frame.ariakit.react.tsx";
-import { Text } from "../ariakit/components/text.ariakit.react.tsx";
-import { TextFrame } from "../ariakit/components/text-frame.ariakit.react.tsx";
-import type { button } from "../ariakit/styles/button.ts";
+  Table,
+  TableCell,
+  TableCellContent,
+  TableCellFrame,
+  TableCellSlot,
+  TableCellText,
+  TableRow,
+  TableRowGroup,
+} from "../ui/table.tsx";
+import { Text } from "../ui/text.tsx";
 import { formatCount, formatDateTime, formatRelativeTime, shortSha } from "./format.ts";
-import { getRoleText, getRunResultName, statusStyles } from "./status.tsx";
+import { getRunResultName, StatusGlyph, statusStyles } from "./status.tsx";
 import type { StatusName } from "./status.tsx";
-import { Sheet, Skeleton } from "./surfaces.tsx";
-import { mono } from "./tokens.ts";
 
 /** One part of the state text. A part with `danger` has the danger color. */
 export interface RunStatusPart {
@@ -132,11 +130,6 @@ export function getRunRow(run: DashboardRun): RunRowModel {
   };
 }
 
-/** The state text as one string, for example `17 changes · 1 rejected`. */
-export function getRunStatusText(row: Pick<RunRowModel, "parts">) {
-  return row.parts.map((part) => part.text).join(" · ");
-}
-
 /** The parts of a review bar: approved, rejected, and open variants. */
 export interface ReviewShares {
   approved: number;
@@ -162,315 +155,302 @@ export function getReviewShares(
   return { approved: row.approved, rejected: row.rejected, open: row.open, total, label };
 }
 
-export interface ReviewBarProps extends Omit<FrameProps, "children"> {
+export interface ReviewBarProps {
   shares: ReviewShares;
+  className?: string;
 }
 
-/**
- * How far the review of a run is: the approved share, the rejected share, and
- * the open rest as the empty track. It has the track of the stock `Progress`.
- * @example
- * <ReviewBar shares={{ approved: 14, rejected: 1, open: 17, total: 32, label }} />
- */
+/** The approved share, the rejected share, and the open rest as one bar. */
 export function ReviewBar({ shares, className, ...props }: ReviewBarProps) {
   return (
-    <Frame
+    <Layer
       role="img"
       aria-label={shares.label}
       $lightnessOffset={2}
-      $border
-      $borderType="inset"
-      $edgeWeight="adaptive"
-      $rounded="full"
-      $forceRounded
-      className={cx("flex h-1.5 w-full overflow-clip", className)}
+      className={cx("flex h-1.5 w-full gap-px overflow-clip rounded-full", className)}
       {...props}
     >
       {shares.approved > 0 && (
-        <Frame
-          $layer="success"
-          $contrast={50}
-          className="min-w-1 basis-0"
-          style={{ flexGrow: shares.approved }}
-        />
+        <Layer $layer="success" className="min-w-1" style={{ flex: `${shares.approved} 0 0` }} />
       )}
       {shares.rejected > 0 && (
-        <Frame
-          $layer="danger"
-          $contrast={50}
-          className="min-w-1 basis-0"
-          style={{ flexGrow: shares.rejected }}
-        />
+        <Layer $layer="danger" className="min-w-1" style={{ flex: `${shares.rejected} 0 0` }} />
       )}
-      {shares.open > 0 && <span className="basis-0" style={{ flexGrow: shares.open }} />}
-    </Frame>
+      {shares.open > 0 && <span style={{ flex: `${shares.open} 0 0` }} />}
+    </Layer>
   );
 }
-
-// The text takes the free width and the end block has a fixed width, so the
-// bars align down the list. In a narrow container the end block goes under
-// the identity line and takes the full width.
-const contentGrid = cx(
-  "grid items-center gap-x-6",
-  "grid-cols-[minmax(0,1fr)_auto]",
-  "@max-md:grid-cols-1 @max-md:gap-y-0",
-);
-
-const endBlock = cx(
-  // The width is in em, so the longest state text fits at every density.
-  "col-start-2 row-span-2 row-start-1 grid w-[14em] gap-1.5 text-end",
-  "@max-md:col-start-1 @max-md:row-span-1 @max-md:row-start-3 @max-md:mt-2 @max-md:w-full @max-md:text-start",
-);
 
 export interface RunAgeProps {
   /** Milliseconds since the epoch. */
   value: number;
 }
 
-/**
- * The age of a run as a `time` element: `23 min ago`, with the date and the
- * time as its title.
- * @example
- * <RunAge value={run.createdAt} />
- */
+/** `23 min ago`, with the date and the time as its title. */
 export function RunAge({ value }: RunAgeProps) {
   return (
-    <time dateTime={new Date(value).toISOString()} title={formatDateTime(value)}>
+    <time
+      dateTime={new Date(value).toISOString()}
+      title={formatDateTime(value)}
+      className="whitespace-nowrap"
+    >
       {formatRelativeTime(value)}
     </time>
   );
 }
 
-interface RowPartProps {
-  row: RunRowModel;
-}
-
-function RowLabel({ row }: RowPartProps) {
-  if (row.title) {
-    return row.title;
-  }
-  // Without a title, the number is the label of the row.
-  if (row.run.pullRequestNumber != null) {
-    return row.reference;
-  }
+/** `17 changes · 1 rejected`, with the rejected count in the danger color. */
+export function RunStatusText({ row }: { row: RunRowModel }) {
   return (
     <>
-      {row.reference} <span className={mono}>{row.sha}</span>
-    </>
-  );
-}
-
-interface IdentityPart {
-  key: string;
-  node: ReactNode;
-}
-
-// The parts of the identity line, with a middle dot between them.
-function Identity({ row }: RowPartProps) {
-  const parts: IdentityPart[] = [];
-  if (row.title) {
-    parts.push({ key: "reference", node: row.reference });
-  }
-  if (row.attempt != null) {
-    parts.push({ key: "attempt", node: `attempt ${row.attempt}` });
-  }
-  parts.push({ key: "age", node: <RunAge value={row.run.createdAt} /> });
-  return (
-    <>
-      {parts.map((part, index) => (
-        <Fragment key={part.key}>
-          {/* The line can wrap only before a dot. */}
-          {index > 0 && " "}
-          <span className="whitespace-nowrap">
-            {index > 0 && <span aria-hidden>· </span>}
-            {index > 0 && <span className="sr-only">, </span>}
-            {part.node}
-          </span>
+      {row.parts.map((part, index) => (
+        <Fragment key={part.text}>
+          {index > 0 && <span aria-hidden> · </span>}
+          {index > 0 && <span className="sr-only">, </span>}
+          {part.danger ? <Text $text="danger">{part.text}</Text> : part.text}
         </Fragment>
       ))}
     </>
   );
 }
 
+/** The title of a run, or its kind and its commit when it has none. */
+export function getRunName(row: RunRowModel) {
+  if (row.title) return row.title;
+  if (row.run.pullRequestNumber != null) return `Pull request ${row.reference}`;
+  return `${runKindWords[row.run.kind]} ${row.sha}`;
+}
+
+/** The facts beside the title: the number, and the attempt from the second one. */
+export function getRunFacts(row: RunRowModel) {
+  const facts: string[] = [];
+  if (row.title && row.run.pullRequestNumber != null) facts.push(row.reference);
+  if (row.attempt != null) facts.push(`attempt ${row.attempt}`);
+  return facts;
+}
+
 /**
- * The state text of a run, with the rejected count in the danger color:
- * `17 changes · 1 rejected`.
+ * The name of the link of a row: the state, the title, and the facts. The runs
+ * of one pull request have one title, so the title alone does not say which run
+ * the link opens.
  */
-export function RunStatusText({ row }: RowPartProps) {
-  return (
-    <>
-      {row.parts.map((part, index) => (
-        <span key={part.text} className="whitespace-nowrap">
-          {index > 0 && <span aria-hidden> · </span>}
-          {index > 0 && <span className="sr-only">, </span>}
-          {part.danger ? <Text $text="danger">{part.text}</Text> : part.text}
-        </span>
-      ))}
-    </>
-  );
-}
-
-function EndBlock({ row }: RowPartProps) {
-  const shares = getReviewShares(row);
-  return (
-    <span className={endBlock}>
-      {shares && <ReviewBar shares={shares} />}
-      <Text className="tabular-nums ak-ink-70">
-        <RunStatusText row={row} />
-      </Text>
-    </span>
-  );
-}
-
-// The state word of the disc, for a row whose visible text does not say it:
-// a count, or the reason of a closed run.
-function getHiddenWord(row: RunRowModel) {
+function getRunLinkName(row: RunRowModel) {
   const word = statusStyles[row.status].label;
-  // A closed run without a last result has the arrow of `Replaced`. Its
-  // reason at the end of the row is the state, also when it is `Closed`.
-  if (row.run.state === "superseded" && row.status === "replaced") return null;
-  return getRunStatusText(row).startsWith(word) ? null : word;
+  // A closed run without a last result has the mark of a replaced run. Its text
+  // says why it closed.
+  const state = row.status === "replaced" ? (row.parts[0]?.text ?? word) : word;
+  return `${state}: ${[getRunName(row), ...getRunFacts(row)].join(", ")}`;
 }
 
-export type RunRowProps = Omit<ButtonProps, "recipe" | "children"> & {
+export interface RunTableGroup {
+  key: string;
+  /** The heading of the group. A group without one has no heading row. */
+  label?: string;
+  runs: readonly DashboardRun[];
+}
+
+export interface RunTableProps {
+  "aria-label": string;
+  groups: readonly RunTableGroup[];
+  /** Content after the title of a run, such as the runs of a pull request. */
+  renderDetail?(run: DashboardRun): ReactNode;
+  /** Rows after the row of a run, such as its earlier runs. */
+  renderAfter?(run: DashboardRun): ReactNode;
+  className?: string;
+}
+
+export interface RunTableRowProps {
   run: DashboardRun;
-  /** Soft ink, for an earlier run that lies under the newest run of its pull request. */
-  soft?: boolean;
-};
+  detail?: ReactNode;
+  /** An earlier run, under the newest run of its pull request. */
+  earlier?: boolean;
+}
 
 /**
- * One run as a link to its page: the status as a tinted disc, the title, the
- * identity line (`#7753 · attempt 2 · 23 min ago`), and at the end the state
- * text. A run to review has the review bar over its count. The link covers
- * the row, and its name has the title, the number, and the state. Put the
- * rows in a `RunRowList`.
- * @example
- * <RunRowList aria-label="Runs to review">
- *   {runs.map((run) => (
- *     <RunRow key={run.id} run={run} />
- *   ))}
- * </RunRowList>
+ * One run: its state, its title, its progress, its result, and its age. The
+ * link of the title covers the row. A run that waits for a person has the
+ * action of the row.
  */
-export function RunRow({ run, soft, className, ...props }: RunRowProps) {
+export function RunTableRow({ run, detail, earlier }: RunTableRowProps) {
   const row = getRunRow(run);
-  const { role, icon: Icon, turns } = statusStyles[row.status];
-  const quiet = soft || row.replaced;
-  const hiddenWord = getHiddenWord(row);
+  const shares = getReviewShares(row);
+  const quiet = earlier || row.replaced;
+  const facts = getRunFacts(row);
   return (
-    <Button<typeof button>
-      $p={3}
-      title={row.title ?? undefined}
-      render={<Link to="/runs/$runId" params={{ runId: run.id }} />}
-      className={cx("w-full justify-start text-start", className)}
-      {...props}
-    >
-      {/* The compact pill: the tint of the status pill as a disc. The text at
-          the end of the row says the state. */}
-      <ButtonSlot
-        $kind="avatar"
-        $size="lg"
-        $rowSpan={2}
-        $layer={getRoleText(role) ?? true}
-        $mix={role === "neutral" ? undefined : 15}
-      >
-        <Text $text={getRoleText(role)} className={cx("flex", role === "neutral" && "ak-ink-60")}>
-          <Icon
-            aria-hidden
-            className={cx(
-              "size-[1.125em]",
-              turns && "animate-spin [animation-duration:2.4s] motion-reduce:animate-none",
-            )}
-          />
-        </Text>
-      </ButtonSlot>
-      <ButtonContent $orientation="unset" className={contentGrid}>
-        <ButtonLabel
-          className={cx("@max-md:line-clamp-2 @max-md:whitespace-normal", quiet && "ak-ink-60")}
-        >
-          {hiddenWord && <span className="sr-only">{`${hiddenWord}: `}</span>}
-          <RowLabel row={row} />
-        </ButtonLabel>
-        <ButtonDescription $truncate={false} className={cx("tabular-nums", quiet && "ak-ink-50")}>
-          <Identity row={row} />
-        </ButtonDescription>
-        <EndBlock row={row} />
-      </ButtonContent>
-    </Button>
+    <TableRow className="group/run relative">
+      <TableCell $truncate className={cx(earlier && "ps-9")}>
+        <TableCellFrame>
+          <TableCellSlot $size="lg">
+            <StatusGlyph status={row.status} decorative circled className="size-[1.125em]" />
+          </TableCellSlot>
+          <TableCellContent className="min-w-0 flex-initial!">
+            <TableCellText
+              $truncate
+              $weight={quiet ? "normal" : "medium"}
+              $ink={quiet ? 70 : undefined}
+              render={
+                <Link
+                  to="/runs/$runId"
+                  params={{ runId: run.id }}
+                  aria-label={getRunLinkName(row)}
+                  // A narrow table cuts a long title.
+                  title={row.title ?? undefined}
+                  className="outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:outline-2 focus-visible:after:-outline-offset-2"
+                />
+              }
+            >
+              {getRunName(row)}
+            </TableCellText>
+            {/* A narrow table has no room beside the title, so its facts go
+                below it. */}
+            <Text
+              $ink={60}
+              className="flex flex-wrap items-center gap-x-2 tabular-nums @md/runs:hidden"
+            >
+              {facts.map((fact) => (
+                <span key={fact}>{fact}</span>
+              ))}
+              <span>
+                <RunStatusText row={row} />
+              </span>
+              {detail && <span className="relative">{detail}</span>}
+            </Text>
+          </TableCellContent>
+          {facts.length > 0 && (
+            <TableCellText $ink={60} className="flex-none tabular-nums @max-md/runs:hidden">
+              {facts.join(" · ")}
+            </TableCellText>
+          )}
+          {detail && <span className="relative flex-none @max-md/runs:hidden">{detail}</span>}
+        </TableCellFrame>
+      </TableCell>
+      <TableCell $fit className="@max-3xl/runs:hidden">
+        {shares && (
+          <div className="w-36">
+            <ReviewBar shares={shares} />
+          </div>
+        )}
+      </TableCell>
+      <TableCell $fit $nowrap $ink={quiet ? 60 : 80} className="tabular-nums @max-md/runs:hidden">
+        <RunStatusText row={row} />
+      </TableCell>
+      <TableCell numeric $fit $nowrap $ink={60}>
+        <RunAge value={run.createdAt} />
+      </TableCell>
+      <TableCell $fit className="@max-lg/runs:hidden">
+        {row.open > 0 && !earlier && (
+          <TableCellSlot $kind="box">
+            {/* The link of the title is the link of the row, so this one is only
+                its picture for a mouse. */}
+            <Button
+              $lightnessPush
+              $p={1}
+              render={<Link to="/runs/$runId" params={{ runId: run.id }} tabIndex={-1} />}
+              aria-hidden
+            >
+              <ButtonLabel>Review</ButtonLabel>
+            </Button>
+          </TableCellSlot>
+        )}
+      </TableCell>
+    </TableRow>
   );
 }
 
-export interface RunRowListProps extends Omit<FrameProps, "children"> {
-  /** `RunRow` elements. */
-  children: ReactNode;
-}
-
-/**
- * One group of run rows: a sheet around a vertical group. The sheet is a size
- * container, so a row follows its width and not the viewport. Name the group
- * with `aria-label`.
- * @example
- * <RunRowList aria-label="Running">…</RunRowList>
- */
-export function RunRowList({
-  children,
+/** The one table of runs, for the Queue and for History. */
+export function RunTable({
+  groups,
+  renderDetail,
+  renderAfter,
   className,
   "aria-label": label,
-  ...props
-}: RunRowListProps) {
+}: RunTableProps) {
   return (
-    <Sheet $p={1} className={cx("@container min-w-0", className)} {...props}>
-      <ButtonGroup role="group" aria-label={label} $layout="vertical" $p="none" className="w-full">
-        {children}
-      </ButtonGroup>
-    </Sheet>
+    <div className={cx("@container/runs min-w-0", className)}>
+      <Table
+        aria-label={label}
+        $borderBlock
+        $borderInline={false}
+        $p={3}
+        // A narrow table hides columns, so it needs no box that scrolls.
+        scroller={<div />}
+        container={{ $border: true, $rounded: "2xl", $layer: true, className: "overflow-clip" }}
+      >
+        <TableRowGroup group="head" className="sr-only">
+          <TableRow>
+            <TableCell $grow>Run</TableCell>
+            <TableCell $fit className="@max-3xl/runs:hidden">
+              Review progress
+            </TableCell>
+            <TableCell $fit className="@max-md/runs:hidden">
+              Result
+            </TableCell>
+            <TableCell $fit>Age</TableCell>
+            <TableCell $fit className="@max-lg/runs:hidden">
+              Action
+            </TableCell>
+          </TableRow>
+        </TableRowGroup>
+        {groups.map((group) => (
+          <TableRowGroup key={group.key}>
+            {group.label && (
+              <TableRow $hover={false}>
+                <TableCell header="row" scope="rowgroup" colSpan={5} $lightnessOffset={0.5}>
+                  <span className="flex items-center gap-2">
+                    {group.label}
+                    <Text $ink={60} $weight="normal" className="tabular-nums">
+                      {formatCount(group.runs.length)}
+                    </Text>
+                  </span>
+                </TableCell>
+              </TableRow>
+            )}
+            {group.runs.map((run) => (
+              <Fragment key={run.id}>
+                <RunTableRow run={run} detail={renderDetail?.(run)} />
+                {renderAfter?.(run)}
+              </Fragment>
+            ))}
+          </TableRowGroup>
+        ))}
+      </Table>
+    </div>
   );
 }
 
-const titleWidths = ["w-1/2", "w-1/3", "w-2/5"];
+const titleWidths = ["w-1/2", "w-2/5", "w-3/5"];
 
-export interface RunRowSkeletonProps extends Omit<FrameProps, "children"> {
-  /** The number of rows. Default: 3. */
-  count?: number;
-  /** A still shape under an `ErrorBand`: nothing loads while the error shows. */
-  still?: boolean;
+/** The shape of the table before its runs load. */
+export function RunTableSkeleton({ rows = 6 }: { rows?: number }) {
+  return (
+    <Skeleton aria-hidden>
+      <Layer className="grid overflow-clip rounded-2xl border border-(--ak-edge) [&>*+*]:border-t [&>*+*]:border-(--ak-edge)">
+        {Array.from({ length: rows }, (_, index) => (
+          <div key={index} className="flex items-center gap-3 p-3">
+            <SkeletonCircle className="size-[1.25em] flex-none" />
+            <SkeletonLine className={titleWidths[index % titleWidths.length]} />
+            <SkeletonBox className="ms-auto h-1.5 w-40 rounded-full" />
+            <SkeletonLine className="w-16" />
+          </div>
+        ))}
+      </Layer>
+    </Skeleton>
+  );
 }
 
-/**
- * The shape of a `RunRowList` before its runs load: the same sheet, with one
- * row of blocks for each run, each with the height of a row.
- * @example
- * <RunRowSkeleton count={3} />
- */
-export function RunRowSkeleton({ count = 3, still, className, ...props }: RunRowSkeletonProps) {
+/** The number of runs, for a badge of the navigation. */
+export function CountBadge({
+  count,
+  label,
+  danger,
+}: {
+  count: number;
+  label: string;
+  danger?: boolean;
+}) {
   return (
-    <Sheet $p={1} aria-hidden className={cx("@container grid min-w-0", className)} {...props}>
-      {Array.from({ length: count }, (_, index) => (
-        // The gap is the gap of a control, so the blocks start where the text
-        // of a row starts.
-        <TextFrame key={index} $p={3} className="flex gap-[calc(var(--px)-0.15em)]">
-          <ButtonSlot $kind="avatar" $size="lg" $rowSpan={2} $layer="transparent">
-            <Skeleton still={still} $rounded="full" $forceRounded className="size-full" />
-          </ButtonSlot>
-          <span className={cx(contentGrid, "flex-1")}>
-            <span className="flex h-lh items-center">
-              <Skeleton
-                still={still}
-                className={cx("h-3.5", titleWidths[index % titleWidths.length])}
-              />
-            </span>
-            {/* Two lines of 1lh are the height of the title and the identity
-                line of a row, so the list does not move when the runs come. */}
-            <span className="flex h-lh items-center">
-              <Skeleton soft still={still} className="h-2.5 w-48 max-w-full" />
-            </span>
-            <span className={endBlock}>
-              <span className="flex h-lh items-center justify-end @max-md:justify-start">
-                <Skeleton soft still={still} className="h-3 w-20" />
-              </span>
-            </span>
-          </span>
-        </TextFrame>
-      ))}
-    </Sheet>
+    <Badge $kind="solid" $round $layer={danger ? "danger" : "brand"} aria-label={label}>
+      {formatCount(count)}
+    </Badge>
   );
 }

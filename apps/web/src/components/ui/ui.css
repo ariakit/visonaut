@@ -1,0 +1,252 @@
+@import "@ariakit/tailwind";
+@source ".";
+@source "..";
+
+/* Registration resolves em on the spacing context so descendants inherit the
+   length even when their font sizes differ. */
+@property --spacing-context {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
+/**
+ * Makes the element a spacing context: the spacing step of the element and of
+ * the content inside it follows the text size of the element. The content
+ * inherits the step as a resolved length, so parts with different text sizes
+ * keep the same spacing. Set --spacing-em to change the step. Outside a
+ * spacing context, the step is the Tailwind default, which follows the root
+ * text size.
+ */
+@utility ui-spacing-em {
+  --spacing-context: var(--spacing-em);
+  /* Use the raw em step here. In Firefox, leading-* using a registered em
+     length creates a font cycle that drops both line height and spacing. */
+  --spacing: var(--spacing-em);
+  /* Pass the resolved step to children at zero specificity so nested contexts
+     and spacing utilities win. Utility variants also apply here. */
+  :where(&) > * {
+    --spacing: var(--spacing-context);
+  }
+}
+
+/* Resolve optical padding in the text frame's font before slots inherit it. */
+@property --text-frame-inset {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
+/* Resolve the slot height in the slot's font, so a key with a smaller font can
+   fill the slot. */
+@property --slot-height {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
+/* Glider and Nav set the position and size of their moving boxes and bars.
+   Register lengths so the browser can animate them. Disable inheritance to
+   avoid restyling descendants and copies on every frame. */
+@property --glider-x {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --glider-y {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --glider-width {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --glider-height {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+/* Put ui-base last to zero the whole selector's specificity so caller utilities
+   win. For a subject without a class, id, attribute or tag, wrap only the
+   ancestor in ui-base. Chrome can skip unrelated ancestors for :where(.a) > *
+   but must check :where(.a > *) on every restyled element. Keep the child at
+   zero specificity with * or :where(). Chrome also misses the class filter in
+   lists like :is(.b, .c). Split them into & .b, & .c or & :where(.b), &
+   :where(.c) and avoid nesting that recreates :is(). */
+@custom-variant ui-base (:where(&));
+
+/* Also match the class that the $disabled variant of the control style recipe
+   adds, so a forced disabled state keeps the specificity of the DOM state. */
+@custom-variant ui-disabled {
+  &:is(:disabled, [aria-disabled="true"], .ui-disabled) {
+    @slot;
+  }
+}
+
+@custom-variant ui-disabled-within {
+  &:is(:disabled, [aria-disabled="true"]),
+  &:has(:is(:disabled, [aria-disabled="true"])) {
+    @slot;
+  }
+}
+
+@custom-variant ui-active {
+  &:is(:active) {
+    @variant not-ui-disabled {
+      @slot;
+    }
+  }
+}
+
+/* Match real hover and forced $hovered in one selector to preserve :hover
+   specificity and emit each utility once. */
+@custom-variant ui-hover {
+  &:is(:hover, .ui-hovered) {
+    @media (hover: hover) {
+      @variant not-ui-disabled {
+        /* Do not highlight the host when a nested control receives the click. */
+        &:not(:has(button:hover), :has(*:hover > button)) {
+          @slot;
+        }
+      }
+    }
+  }
+}
+
+/* Also match the class that the $highlighted variant of the combobox item style
+   recipe adds, so a forced focus state keeps the specificity of real focus. */
+@custom-variant ui-focus {
+  &:is(:focus, [data-focus], .ui-focused) {
+    @slot;
+  }
+}
+
+@custom-variant ui-focus-visible {
+  &:is(:focus-visible, [data-focus-visible]) {
+    @slot;
+  }
+}
+
+@custom-variant ui-focus-visible-within {
+  &:is(:focus-visible, [data-focus-visible]),
+  &:has(:is(:focus-visible, [data-focus-visible])) {
+    @slot;
+  }
+}
+
+@custom-variant ui-checked {
+  &:is(:checked, [aria-checked="true"]) {
+    @slot;
+  }
+}
+
+@custom-variant ui-checked-within {
+  &:is(:checked, [aria-checked="true"]),
+  &:has(:checked, [aria-checked="true"]) {
+    @slot;
+  }
+}
+
+@custom-variant ui-mixed-within {
+  &:is([aria-checked="mixed"], :indeterminate:where(:not([type="radio"]))),
+  &:has([aria-checked="mixed"], :indeterminate:where(:not([type="radio"]))) {
+    @slot;
+  }
+}
+
+/* Treat nonempty aria-current values except "false" as current across variants.
+   Pressed toggles are selected but can still change. Use data-selected="true"
+   for a visual selection without a selectable role, such as a code title. The
+   zero-specificity "false" override lets a glider measure a selected item at
+   rest. */
+@custom-variant ui-selected {
+  &:is(
+      :checked,
+      label:has(input:checked),
+      [aria-checked="true"],
+      [aria-pressed="true"],
+      [aria-selected="true"],
+      [data-selected="true"],
+      [aria-current]:not([aria-current=""], [aria-current="false"])
+    ):not(:where([data-selected="false"])) {
+    @slot;
+  }
+}
+
+/* A press can't change the current page, a selected tab or a checked radio and
+   its label. Checkboxes, switches and options can change, so they aren't
+   settled. */
+@custom-variant ui-settled {
+  &:is(
+      [aria-current]:not([aria-current=""], [aria-current="false"]),
+      [role="tab"][aria-selected="true"],
+      [data-selected="true"],
+      [role="radio"][aria-checked="true"],
+      input[type="radio"]:checked,
+      label:has(input[type="radio"]:checked)
+    ):not(:where([data-selected="false"])) {
+    @slot;
+  }
+}
+
+/* Only a control beside the element counts, because a static part, such as a
+   logo in a tab row, has no hover surface for a separator to give way to. */
+@custom-variant ui-adjacent-hover {
+  .ui-control:is(:hover, .ui-hovered):not(:disabled, [aria-disabled="true"]) + &,
+  &:has(+ .ui-control:is(:hover, .ui-hovered):not(:disabled, [aria-disabled="true"])) {
+    @slot;
+  }
+}
+
+@custom-variant ui-adjacent-selected {
+  :is(
+      :checked,
+      label:has(input:checked),
+      [aria-checked="true"],
+      [aria-selected="true"],
+      [aria-current]:not([aria-current=""], [aria-current="false"])
+    )
+    + &,
+  /* :has() can't nest, so the label reads its input without another :has(). */
+  &:has(
+    + :is(
+      :checked,
+      [aria-checked="true"],
+      [aria-selected="true"],
+      [aria-current]:not([aria-current=""], [aria-current="false"])
+    ),
+    + label input:checked
+  ) {
+    @slot;
+  }
+}
+
+@custom-variant ui-adjacent-focus-visible {
+  :focus-visible + &,
+  label:has(:focus-visible) + &,
+  &:has(+ :focus-visible, + label :focus-visible) {
+    @slot;
+  }
+}
+
+/* Skip icons in forced colors: an icon gets the system color only while its
+   color inherits. */
+@custom-variant ui-text {
+  &.ui-text:not(.ak-layer, svg),
+  & .ui-text:not(.ak-layer, svg) {
+    @slot;
+  }
+  @media not (forced-colors: active) {
+    &.ui-text:where(svg):not(.ak-layer),
+    & .ui-text:where(svg):not(.ak-layer),
+    & svg {
+      @slot;
+    }
+  }
+}

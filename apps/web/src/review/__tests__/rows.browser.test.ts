@@ -1,8 +1,12 @@
 import { expect, test } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
+import { listDisplayScript } from "../../components/kit/list/list-display.ts";
+import { compactReviewModel } from "../compact-model.ts";
 import { colorOf } from "./colors.ts";
 import type {} from "./fixture-api.ts";
+import { fixtureModel } from "./fixture-model.ts";
 import { openPopover } from "./popover.ts";
+import { listRow, screenshotList, selectedVariant, variantLinks } from "./review-page.ts";
 
 const fixture = "/src/review/__tests__/route-fixture.html";
 
@@ -67,9 +71,9 @@ for (const scheme of ["light", "dark"] as const) {
         return route.fulfill({ status: 404, json: { error: { code: "not_found" } } });
       });
       await page.goto(`${fixture}?entry=%2F`);
-      await openPopover(page.getByRole("button", { name: "Account menu", exact: true }));
-      const menu = page.getByRole("dialog", { name: "Account", exact: true });
-      await menu.getByRole("button", { name: "Sign out", exact: true }).click();
+      await openPopover(page.getByRole("button", { name: /^Account menu/ }));
+      const menu = page.getByRole("menu", { name: "Account", exact: true });
+      await menu.getByRole("menuitem", { name: "Sign out", exact: true }).click();
       const error = menu.getByRole("alert");
       await expect(error).toHaveText("Sign-out failed. Please try again.");
       await expectColoredText(page, error, "danger");
@@ -78,7 +82,7 @@ for (const scheme of ["light", "dark"] as const) {
     test("the icon of a run list that cannot load is danger colored", async ({ page }) => {
       await page.route("**/api/**", (route) => route.fulfill({ status: 500, json: {} }));
       await page.goto(`${fixture}?entry=%2F`);
-      await expect(page.getByRole("alert")).toHaveText("Could not load runs");
+      await expect(page.getByRole("alert")).toContainText("The runs did not load");
       const icon = page.getByRole("main").locator("svg").first();
       await expectColoredText(page, icon, "danger");
     });
@@ -98,7 +102,7 @@ for (const scheme of ["light", "dark"] as const) {
         return route.fulfill({ json: { events: [], checkedAt: 1, hasMore: false } });
       });
       await page.goto(`${fixture}?entry=%2F`);
-      await expect(page.getByRole("heading", { name: "All reviewed" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Everything is reviewed" })).toBeVisible();
       const icon = page.getByRole("main").locator("svg").first();
       await expectColoredText(page, icon, "success");
     });
@@ -106,39 +110,38 @@ for (const scheme of ["light", "dark"] as const) {
     test("the icon of a status that cannot load is danger colored", async ({ page }) => {
       await page.route("**/api/operations", (route) => route.fulfill({ status: 500, json: {} }));
       await page.goto(`${fixture}?entry=%2Fstatus`);
-      await expect(page.getByRole("alert")).toContainText("Could not load the status");
+      await expect(page.getByRole("alert")).toContainText("The status did not load");
       const icon = page.getByRole("main").locator("svg").first();
       await expectColoredText(page, icon, "danger");
     });
   });
 }
 
-// The stepper of #272 replaced the variant strip. Its row of marks has the
-// selected glider of the kit pager: it covers the selected mark, and it is a
-// rounded square, not a pill.
-test("the variant marks show the selected one with a glider, not a pill", async ({ page }) => {
+test("only the selected variant has a fill, and the fill is a rounded square", async ({ page }) => {
   await page.goto("/src/review/__tests__/index.html");
   await expect(page.locator('[data-evidence="ready"]')).toBeVisible();
-  const marks = page.getByRole("toolbar", { name: "Variants" });
-  // The selected glider is the only glider of the marks.
-  const glider = marks.locator(":scope > .glider");
-  const covers = async (name: RegExp) => {
-    const mark = await marks.getByRole("link", { name }).boundingBox();
-    const box = await glider.boundingBox();
-    if (!mark || !box) return false;
-    return Math.abs(box.x - mark.x) < 2 && Math.abs(box.width - mark.width) < 2;
+  /** The names of the variants with a fill of their own. */
+  const filled = async () => {
+    const names: Array<string | null> = [];
+    for (const link of await variantLinks(page).all()) {
+      const [, , , alpha = 0] = await colorOf(link, "backgroundColor");
+      if (alpha > 0) {
+        names.push(await link.getAttribute("aria-label"));
+      }
+    }
+    return names;
   };
-  await expect(glider).toBeVisible();
-  // The glider moves with a transition, so wait for its final place.
-  await expect.poll(() => covers(/^React\./)).toBe(true);
-  const { height, radius } = await glider.evaluate((element) => ({
+  expect(await filled()).toEqual(["React. Needs review"]);
+  const { height, radius } = await selectedVariant(page).evaluate((element) => ({
     height: element.getBoundingClientRect().height,
     radius: Number.parseFloat(getComputedStyle(element).borderTopLeftRadius),
   }));
-  expect(height).toBeGreaterThan(4);
+  expect(radius).toBeGreaterThan(0);
   expect(radius).toBeLessThan(height / 2);
-  await marks.getByRole("link", { name: /^Dark\./ }).click();
-  await expect.poll(() => covers(/^Dark\./)).toBe(true);
+  await variantLinks(page).filter({ hasText: "Dark" }).click();
+  await expect(selectedVariant(page)).toHaveAccessibleName("Dark. Needs review");
+  await page.mouse.move(0, 0);
+  await expect.poll(filled).toEqual(["Dark. Needs review"]);
 });
 
 async function expectPill(locator: Locator) {
@@ -166,4 +169,110 @@ test("the alert count stays fully rounded", async ({ page }) => {
   );
   await page.goto("/src/review/__tests__/route-fixture.html?entry=%2F");
   await expectPill(page.getByRole("link", { name: "Status" }).getByLabel("3 open alerts"));
+});
+
+// The browser keeps the style of the rows and the open list. A script in the
+// head of the run page reads both before the first paint, so that the loading
+// shape of the server has them too.
+/**
+ * Opens the run page with the script in the head of its document, as the
+ * server sends it. The run loads when the test calls the result.
+ */
+async function openRunWithHeldModel(page: Page) {
+  await page.route(`**${fixture}`, async (route) => {
+    const response = await route.fetch();
+    const document = await response.text();
+    await route.fulfill({
+      response,
+      body: document.replace("<head>", `<head><script>${listDisplayScript}</script>`),
+    });
+  });
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/runs/run-42*", async (route) => {
+    await held;
+    await route.fulfill({ json: compactReviewModel(fixtureModel()) });
+  });
+  await page.goto(fixture);
+  await expect(page.getByRole("heading", { name: "Loading the run" })).toBeAttached();
+  return release;
+}
+
+/** The part of the loading shape that shows for a style of the rows. */
+function rowShape(page: Page, style: "pictures" | "gallery" | "names") {
+  const selectors = {
+    pictures: String.raw`.rows-gallery\:hidden.rows-names\:hidden`,
+    gallery: String.raw`.rows-gallery\:grid`,
+    names: String.raw`.rows-names\:grid`,
+  };
+  return page.getByRole("main").locator(selectors[style]);
+}
+
+test("the browser keeps the style of the rows, and the loading shape has the same style", async ({
+  page,
+}) => {
+  const ready = async () => {
+    await expect(page.locator('[data-evidence="ready"]')).toBeVisible();
+  };
+  const row = listRow(page, "dialog/open");
+  const release = await openRunWithHeldModel(page);
+  // Pictures and facts are the style of a browser with no stored value.
+  await expect(rowShape(page, "pictures")).toBeVisible();
+  await expect(rowShape(page, "gallery")).toBeHidden();
+  await expect(rowShape(page, "names")).toBeHidden();
+  release();
+  await ready();
+  // The root route puts the script in the head of each document.
+  const headScripts = await page.evaluate(() =>
+    window.fixtureRouter.state.matches.flatMap((match) =>
+      (match.headScripts ?? []).map((script) => script?.children),
+    ),
+  );
+  expect(headScripts).toContain(listDisplayScript);
+  const pictureWidth = async () => (await row.locator("img").first().boundingBox())?.width ?? 0;
+  const facts = row.getByText("dialog · 0.05%", { exact: true });
+  await expect(facts).toBeVisible();
+  const smallPicture = await pictureWidth();
+  expect(smallPicture).toBeGreaterThan(0);
+  const choose = async (label: string) => {
+    await openPopover(page.getByRole("button", { name: /^Display: / }));
+    await page.getByRole("menuitemradio", { name: label, exact: true }).click();
+    await expect(
+      page.getByRole("button", { name: `Display: ${label}`, exact: true }),
+    ).toBeVisible();
+  };
+  await choose("Large pictures");
+  await expect(facts).toHaveCount(0);
+  expect(await pictureWidth()).toBeGreaterThan(smallPicture * 2);
+  await choose("Names only");
+  await expect(row).toBeVisible();
+  await expect(row.locator("img")).toHaveCount(0);
+  await expect(row.getByText("Success dialog", { exact: true })).toBeVisible();
+
+  await page.unrouteAll();
+  const releaseAgain = await openRunWithHeldModel(page);
+  await expect(rowShape(page, "names")).toBeVisible();
+  await expect(rowShape(page, "pictures")).toBeHidden();
+  releaseAgain();
+  await ready();
+  await expect(row).toBeVisible();
+  await expect(row.locator("img")).toHaveCount(0);
+  await openPopover(page.getByRole("button", { name: "Display: Names only", exact: true }));
+  await expect(page.getByRole("menuitemradio", { checked: true })).toHaveText("Names only");
+});
+
+test("a hidden list stays hidden after a reload, also in the loading shape", async ({ page }) => {
+  const release = await openRunWithHeldModel(page);
+  await expect(rowShape(page, "pictures")).toBeVisible();
+  release();
+  await page.getByRole("button", { name: "Hide the list", exact: true }).click();
+  await expect(screenshotList(page)).toBeHidden();
+  await page.unrouteAll();
+  const releaseAgain = await openRunWithHeldModel(page);
+  await expect(rowShape(page, "pictures")).toBeHidden();
+  releaseAgain();
+  await expect(page.getByRole("button", { name: "Show the list", exact: true })).toBeVisible();
+  await expect(screenshotList(page)).toBeHidden();
 });

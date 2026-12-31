@@ -1,45 +1,47 @@
 import { useEvent } from "@ariakit/react-utils";
 import { cx } from "clava";
-import { Settings2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Images, PanelLeft } from "lucide-react";
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ControlButton as Button } from "../components/control-button.tsx";
-import { ButtonLabel, ButtonSlot } from "../components/ariakit/components/button.ariakit.react.tsx";
+import { DecisionControls } from "../components/kit/bar/decisions.tsx";
+import { RunApprovalDialog } from "../components/kit/bar/run-approval.tsx";
+import type { RunApprovalCounts } from "../components/kit/bar/run-approval.tsx";
+import { StatusLine } from "../components/kit/bar/status-line.tsx";
+import { ViewControls } from "../components/kit/bar/view-controls.tsx";
+import { IconButton } from "../components/kit/controls.tsx";
+import { formatCount } from "../components/kit/format.ts";
 import {
-  Shell,
-  ShellMain,
-  ShellMainBody,
-  ShellSidebar,
-} from "../components/ariakit/components/shell.ariakit.react.tsx";
-import { Frame } from "../components/ariakit/components/frame.ariakit.react.tsx";
-import { Heading, HeadingLevel } from "../components/ariakit/components/heading.ariakit.react.tsx";
-import { Link } from "../components/ariakit/components/link.ariakit.react.tsx";
-import { Text } from "../components/ariakit/components/text.ariakit.react.tsx";
-import { ScreenshotList } from "../components/kit/list/screenshot-list.tsx";
+  reviewKeyGroups,
+  ShortcutsDialog,
+  ShortcutsProvider,
+  useShortcuts,
+} from "../components/kit/keys.tsx";
+import { getContextPath } from "../components/kit/list/model.ts";
+import { setListOpen, useListOpen } from "../components/kit/list/list-display.ts";
+import { Filmstrip, ScreenshotList } from "../components/kit/list/screenshot-list.tsx";
 import { useScreenshotList } from "../components/kit/list/use-screenshot-list.ts";
 import type { ScreenshotListState } from "../components/kit/list/use-screenshot-list.ts";
-import { ShortcutsProvider, useShortcuts } from "../components/kit/keys.tsx";
-import { ResultPage } from "../components/kit/result/result-page.tsx";
-import { besideList, PanelSheet, Sheet } from "../components/kit/surfaces.tsx";
-import { shellRadius } from "../components/kit/tokens.ts";
-import { VariantNav } from "../components/kit/variants/variant-nav.tsx";
-import { BarHost, reviewActionsId, useBarHost } from "./bar-host.tsx";
-import { CaptureDetailsPanel } from "./capture-details.tsx";
+import { EmptyState, Notice } from "../components/kit/notice.tsx";
+import { VariantPicker } from "../components/kit/variants/variant-picker.tsx";
+import { panelHeader } from "../components/kit/tokens.ts";
+import { Button } from "../components/ui/button.tsx";
+import { Frame } from "../components/ui/frame.tsx";
+import { Heading, HeadingLevel } from "../components/ui/heading.tsx";
+import { Layer } from "../components/ui/layer.tsx";
+import { Shell, ShellFull, ShellMain, ShellMainBody } from "../components/ui/shell.tsx";
+import { Text } from "../components/ui/text.tsx";
+import { getDecisions, getStatusMessage, reviewActionsId, useBarHost } from "./bar-host.ts";
+import { CaptureDetails, getChangeWords } from "./capture-details.tsx";
 import type { ReviewCommands, ReviewModel, ReviewSelection, ReviewVariant } from "./model.ts";
-import { RunHeader, ScreenshotStepper, getPullRequestUrl, getRunIdentity } from "./run-header.tsx";
-import { getRunResult } from "./run-words.ts";
-import { getFamilyLabels, getSessionItem, pickItem, pickVariant } from "./session-items.ts";
-import {
-  readSidebarPreference,
-  sidebarStorageKey,
-  writeSidebarPreference,
-} from "./sidebar-preference.ts";
-import { getPixelLine, StageHost, useStageHost } from "./stage-host.tsx";
 import { nextPending } from "./navigation.ts";
+import { Result } from "./result.tsx";
+import { getPullRequestUrl, getRunIdentity, RunHeader } from "./run-header.tsx";
+import { getClosedWords, getRunResult } from "./run-words.ts";
+import { getFamilyLabels, getSessionItem, pickItem, pickVariant } from "./session-items.ts";
+import { StageHost, useStageHost } from "./stage-host.tsx";
 import { usePreload } from "./use-evidence.ts";
 import { useNextRun } from "./use-next-run.ts";
 import { useReviewKeys } from "./use-review-keys.ts";
 import { useReviewSession } from "./use-review-session.ts";
-import { narrowProbeClass, useNarrowShell } from "./use-narrow-shell.ts";
 import { useUnchangedScreenshots } from "./use-unchanged-screenshots.ts";
 import { useVariantMemory } from "./use-variant-memory.ts";
 
@@ -62,14 +64,28 @@ export interface ReviewRoute {
   onSelect(selection: ReviewSelection): void;
 }
 
+/** True when the page has the list beside the stage (`lg`). */
+function isWidePage() {
+  return window.matchMedia("(min-width: 64rem)").matches;
+}
+
+interface SkipLinkProps {
+  className?: string;
+}
+
 /**
  * The first Tab stop of the page: a link to the decision bar, over the page
  * while it has the focus. The link moves the focus itself: a jump to the
  * fragment would add an entry to the history of the run.
  */
-function SkipLink() {
+function SkipLink({ className }: SkipLinkProps) {
   return (
-    <div className="sr-only focus-within:not-sr-only focus-within:fixed focus-within:start-3 focus-within:top-3 focus-within:z-50">
+    <div
+      className={cx(
+        "sr-only focus-within:not-sr-only focus-within:fixed focus-within:start-3 focus-within:top-3 focus-within:z-50",
+        className,
+      )}
+    >
       <Button
         $layer="brand"
         render={<a href={`#${reviewActionsId}`} />}
@@ -78,7 +94,7 @@ function SkipLink() {
           event.currentTarget.ownerDocument.getElementById(reviewActionsId)?.focus();
         }}
       >
-        <ButtonLabel>Skip to review actions</ButtonLabel>
+        Skip to review actions
       </Button>
     </div>
   );
@@ -113,10 +129,8 @@ export function ReviewWorkspace(props: ReviewWorkspaceProps) {
 }
 
 /**
- * The frame of the review page: the header with the run progress, the list
- * of the screenshots, the variant control, the stage, and the decision bar.
- * The stage and the bar are hosts in their own files (`stage-host.tsx` and
- * `bar-host.tsx`), so a new stage or a new bar changes one file.
+ * The review page: the run with its progress, the screenshots, the images of
+ * the selected variant, and the decisions.
  */
 function ReviewSession({
   model: suppliedModel,
@@ -127,25 +141,11 @@ function ReviewSession({
   const [localSelection, setLocalSelection] = useState(() => initialSelection(suppliedModel));
   const { enabled: shortcuts } = useShortcuts();
   const [retry, setRetry] = useState(0);
-  const [sidebarOpen, setSidebarOpen] = useState(readSidebarPreference);
-  const [detailsOpen, setDetailsOpen] = useState(false);
-  // The list of a narrow shell, in the page above the variant row.
-  const [itemsOpen, setItemsOpen] = useState(false);
-  // The dialog of the details holds the narrow layout (see useNarrowShell).
-  const [narrowProbe, narrow] = useNarrowShell(detailsOpen);
-  const detailsTrigger = useRef<HTMLButtonElement>(null);
-  const toggleSidebar = () => setSidebarOpen((open) => !open);
-  useEffect(() => {
-    writeSidebarPreference(sidebarOpen);
-  }, [sidebarOpen]);
-  useEffect(() => {
-    const sync = (event: StorageEvent) => {
-      if (event.key === sidebarStorageKey || event.key === null)
-        setSidebarOpen(event.newValue !== "false");
-    };
-    window.addEventListener("storage", sync);
-    return () => window.removeEventListener("storage", sync);
-  }, []);
+  const listOpen = useListOpen();
+  // A narrow page has no room for the list beside the stage, so the list opens
+  // in the place of the stage.
+  const [narrowListOpen, setNarrowListOpen] = useState(false);
+  const [approval, setApproval] = useState<RunApprovalCounts | null>(null);
   const memory = useVariantMemory(route?.selection);
   // The keys of the screenshots that the list shows, for the advance after a
   // decision. The list comes after the session, so a ref gives it the order.
@@ -164,7 +164,7 @@ function ReviewSession({
     onRefresh: () => setRetry((value) => value + 1),
     getOrder: () => visibleOrder.current,
   });
-  const { model: changedModel, busy, terminalComparison, unsentDecisions, runStatus } = session;
+  const { model: changedModel, busy, terminalComparison, unsentDecisions } = session;
   useEffect(() => {
     onUnsentDecisionsChange?.(unsentDecisions);
   }, [onUnsentDecisionsChange, unsentDecisions]);
@@ -204,14 +204,12 @@ function ReviewSession({
     variant,
     selection,
     ready,
-    onFocusPage: focusWorkspace,
     // A closed review with no image bytes has no view to change.
     view:
       item && variant && model.evidenceState !== "summary"
         ? { stored: stage.stored, engine: stage.view }
         : null,
   });
-  const pixelLine = variant && getPixelLine(variant);
   // The result takes the place of the stage when nothing is left to review.
   // It waits for the receipt of the last decision, and a failed save keeps
   // the bar with its recovery buttons.
@@ -233,7 +231,35 @@ function ReviewSession({
     if (showResult) setResultLeft(true);
   };
   const nextRun = useNextRun(model.run.id, showResult);
-  const besideListClass = cx(sidebarOpen && besideList);
+  const message = getStatusMessage(bar);
+  const recovers = !!message?.actions.length;
+  // A failed save takes the bar over: no decision can save until one of its
+  // recovery buttons runs. A conflict keeps the controls.
+  const takeover = recovers && message.tone === "danger";
+  // The open list of a narrow page covers the bar, so a message that needs an
+  // answer closes it. The reviewer can open the list again.
+  const [recovered, setRecovered] = useState(recovers);
+  if (recovered !== recovers) {
+    setRecovered(recovers);
+    if (recovers) {
+      setNarrowListOpen(false);
+    }
+  }
+  // A control of the bar that had the focus goes with the takeover, and one of
+  // the narrow list with the list, and the page takes the focus.
+  useLayoutEffect(() => {
+    if (!recovers) return;
+    const root = workspace.current;
+    if (!root) return;
+    const { activeElement, body } = root.ownerDocument;
+    if (activeElement && activeElement !== body) return;
+    root.focus({ preventScroll: true });
+  }, [recovers, takeover]);
+  // The confirmation of a run approval goes with the decisions.
+  const hasDecisions = !showResult && !takeover && !model.archived;
+  if (approval && !hasDecisions) {
+    setApproval(null);
+  }
 
   if (
     !route &&
@@ -335,11 +361,11 @@ function ReviewSession({
     selectItem(itemKey);
   };
   const loadUnchanged = unchanged.loadAll;
-  // Until each page is loaded, the run model has the number of the unchanged
-  // screenshots.
+  // The run model counts the unchanged captures, and a screenshot has several.
+  // So the list has no number of the unchanged screenshots before they load.
   const listCounts = unchanged.complete
     ? sessionList.counts
-    : { ...sessionList.counts, unchanged: unchanged.count };
+    : { ...sessionList.counts, unchanged: 0 };
   const list: ScreenshotListState = {
     ...sessionList,
     counts: listCounts,
@@ -408,248 +434,345 @@ function ReviewSession({
     // after Undo.
     focusWorkspace();
   };
+  const closeNarrowList = () => {
+    setNarrowListOpen(false);
+    focusWorkspace();
+  };
   useReviewKeys({
     root: workspace,
     enabled: shortcuts,
     hasVariant: !!item && !!variant,
-    undo: bar.undo,
-    toggleList: narrow ? undefined : toggleSidebar,
+    undo: () => {
+      // Undo opens the screenshot of the change, so the narrow list goes.
+      if (narrowListOpen && session.canUndo) {
+        closeNarrowList();
+      }
+      bar.undo();
+    },
+    toggleList: () => {
+      // The key must not change the choice that the browser keeps for a wide
+      // page from a narrow one.
+      if (!isWidePage()) return;
+      setListOpen(!listOpen);
+    },
     stepItem,
     stepVariant,
     selectVariant,
-    // The result has no stage and no bar, so their keys do nothing there.
-    getAction: (key) => (showResult ? undefined : (bar.keys[key] ?? stage.keys[key])),
+    // The result has no stage and no bar, and the open list of a narrow page
+    // covers them. Their keys do nothing there: a decision is about the image
+    // on screen.
+    getAction: (key) => {
+      if (showResult) return undefined;
+      if (narrowListOpen && !isWidePage()) return undefined;
+      return bar.keys[key] ?? stage.keys[key];
+    },
   });
 
   const sessionItem = item ? getSessionItem(item) : null;
   const sessionVariant =
     sessionItem && variantIndex >= 0 ? sessionItem.variants[variantIndex] : null;
   const identity = getRunIdentity(model.run);
-  // The list of a narrow shell is over the stage, so a choice closes it, and
-  // the page takes the focus of the row. The rows are memoized, so the
-  // function keeps its identity.
-  const selectInline = useEvent((itemKey: string) => {
-    selectRow(itemKey);
-    setItemsOpen(false);
-    focusWorkspace();
-  });
-  const renderNavigation = (state: ScreenshotListState) => (
-    <>
-      {unchanged.failed && (
-        <Text render={<p />} role="alert" className="mx-2 text-xs">
-          The unchanged screenshots could not be loaded.{" "}
-          <Link render={<button type="button" />} onClick={loadUnchanged}>
-            Try again
-          </Link>
-        </Text>
-      )}
-      <ScreenshotList list={state} />
-    </>
-  );
   // The list of the unchanged screenshots: with the changes, each screenshot
   // of the run.
   const showAllScreenshots = () => {
     sessionList.setStatus("unchanged");
-    if (narrow) setItemsOpen(true);
-    else setSidebarOpen(true);
+    if (isWidePage()) {
+      setListOpen(true);
+    } else {
+      setNarrowListOpen(true);
+    }
   };
-  // The result names no screenshot in the header either.
-  const stepperItem = showResult ? null : sessionItem;
-  const stepperProps = {
-    item: stepperItem,
-    family: stepperItem ? sessionList.labels.get(stepperItem.family) : null,
-    position: itemPosition,
-    count: sessionList.order.length,
-    onStep: stepItem,
-    shortcuts,
-  };
+  // A choice in the list of a narrow page closes it, and its row goes with it.
+  // The rows are memoized, so the function keeps its identity.
+  const selectNarrowRow = useEvent((itemKey: string) => {
+    selectRow(itemKey);
+    closeNarrowList();
+  });
+  const decisions = getDecisions(bar, () => setApproval(bar.getRunApprovalCounts()));
+  const itemContext =
+    sessionItem &&
+    getContextPath(sessionItem, sessionList.labels.get(sessionItem.family) ?? sessionItem.family);
+  const count = sessionList.order.length;
+  const stepper = (
+    <div className="flex flex-none items-center">
+      <IconButton
+        label="Previous screenshot"
+        shortcut={["↑"]}
+        icon={<ArrowUp />}
+        disabled={itemPosition <= 0}
+        accessibleWhenDisabled
+        onClick={() => stepItem(-1)}
+      />
+      <Text $ink={60} className="min-w-[5ch] text-center tabular-nums">
+        {itemPosition < 0 ? "–" : `${formatCount(itemPosition + 1)}/${formatCount(count)}`}
+      </Text>
+      <IconButton
+        label="Next screenshot"
+        shortcut={["↓"]}
+        icon={<ArrowDown />}
+        disabled={itemPosition === count - 1}
+        accessibleWhenDisabled
+        onClick={() => stepItem(1)}
+      />
+    </div>
+  );
+  // The list also shows beside the result and in the place of the stage, so its
+  // failure does too.
+  const unchangedFailure = unchanged.failed && (
+    <Notice
+      tone="danger"
+      title="The unchanged screenshots did not load"
+      action={<Button onClick={loadUnchanged}>Try again</Button>}
+    />
+  );
+  const runError = model.run.error && (
+    <Notice tone="warning" role="alert" title="A part of this run failed">
+      {model.run.error}
+    </Notice>
+  );
+  const notices = (
+    <>
+      {runError}
+      {model.archived && (
+        <Notice title={getClosedWords(model.run) ?? "This run is read-only"}>
+          {model.readOnlyReason ?? "It takes no more decisions. Its history stays here."}
+        </Notice>
+      )}
+      {!model.archived && !model.reviewReady && !terminalComparison && (
+        <Notice title="Still comparing">You can decide when each comparison is ready.</Notice>
+      )}
+      {unchangedFailure}
+    </>
+  );
 
   return (
     <HeadingLevel level={1}>
       {/* The page root takes the focus after a decision, so the keys of the
-          page work at once. It is not a Tab stop: the first Tab stop is the
-          skip link to the decision bar. */}
+          page work at once. It is not a Tab stop. */}
       <Shell
-        className="review-workspace text-sm"
+        className="review-workspace outline-none"
         ref={workspace}
         tabIndex={-1}
         role="group"
         aria-label="Review workspace"
-        $layer="canvas"
-        $rounded={shellRadius}
       >
-        {!showResult && <SkipLink />}
-        <span ref={narrowProbe} aria-hidden className={narrowProbeClass} />
+        {!showResult && <SkipLink className={cx(narrowListOpen && "max-lg:hidden")} />}
         <RunHeader
           model={changedModel}
-          onShowResult={resultReady ? () => setResultLeft(false) : null}
-          stepper={
-            <HeadingLevel>
-              <ScreenshotStepper
-                {...stepperProps}
-                listOpen={narrow ? itemsOpen : sidebarOpen}
-                onListOpenChange={narrow ? setItemsOpen : setSidebarOpen}
-                listId={narrow ? undefined : "review-screenshots"}
-                className="w-[min(36em,36cqi)]"
-              />
-            </HeadingLevel>
+          onShowResult={
+            resultReady && !showResult
+              ? () => {
+                  setResultLeft(false);
+                  setNarrowListOpen(false);
+                }
+              : null
           }
         />
-        <ShellSidebar
-          id="review-screenshots"
-          $show="5xl"
-          $from="main"
-          $width="lg"
-          $border={false}
-          open={sidebarOpen}
-          render={<nav />}
-          aria-label="Screenshots"
-        >
-          {!narrow && renderNavigation(list)}
-        </ShellSidebar>
-        {/* The panel has the gutter of the lab panel. The result takes the
-            height that the page has left, or more with its content, and the
-            stage takes the height that the page has left. */}
-        <ShellMain $maxWidth="100%" $p={2}>
-          <ShellMainBody
-            className={
-              showResult
-                ? "grid-rows-[auto_1fr] content-stretch"
-                : "grid-rows-[auto_minmax(0,1fr)] content-stretch"
-            }
-          >
-            <Heading className="sr-only">{`Review of ${identity.full}`}</Heading>
-            <HeadingLevel>
-              {/* Above the panel, the row keeps its margin only while it shows
-                  the stepper of a narrow window, the list, or a notice. */}
+        <ShellMain $size="auto" $p="none" $py="none" $maxWidth="100%">
+          <ShellMainBody>
+            <ShellFull>
               <div
                 className={cx(
-                  "mb-2 grid min-w-0 gap-3 @3xl/shell:mb-0 @3xl/shell:has-[>p,>nav]:mb-2",
-                  besideListClass,
+                  "flex h-[calc(100dvh-var(--shell-header-height)-1px)] min-h-120 min-w-0",
+                  // A short and narrow window has no room for all the rows of
+                  // the page, so the page grows and scrolls. The open list has
+                  // its own scroll: it renders only the rows in its box.
+                  !narrowListOpen && "max-lg:min-h-max",
                 )}
               >
-                <ScreenshotStepper
-                  {...stepperProps}
-                  listOpen={narrow ? itemsOpen : sidebarOpen}
-                  onListOpenChange={narrow ? setItemsOpen : setSidebarOpen}
-                  className="@3xl/shell:hidden"
-                />
-                {narrow && itemsOpen && (
-                  <Sheet
-                    $p="none"
+                <Heading className="sr-only">{`Review of ${identity.full}`}</Heading>
+                <HeadingLevel>
+                  <Layer
+                    $darken={0.3}
                     render={<nav aria-label="Screenshots" />}
-                    className="flex max-h-72 min-h-0 flex-col"
-                  >
-                    {renderNavigation({ ...list, select: selectInline })}
-                  </Sheet>
-                )}
-                {model.run.error && (
-                  <Frame $layer="warning" $mix={15} $p={3} role="alert" render={<p />}>
-                    {model.run.error}
-                  </Frame>
-                )}
-                {model.archived && (
-                  <Frame $layer="warning" $mix={15} $p={3} role="status" render={<p />}>
-                    {model.readOnlyReason ??
-                      "This closed run is read-only. Its review history remains available."}
-                  </Frame>
-                )}
-                {!model.archived && !model.reviewReady && !terminalComparison && (
-                  <Frame $layer="warning" $mix={15} $p={3} role="status" render={<p />}>
-                    Review is unavailable until the run is sealed and all comparisons are complete.
-                  </Frame>
-                )}
-              </div>
-              {showResult && runResult ? (
-                <PanelSheet className={besideListClass}>
-                  <ResultPage
-                    {...runResult}
-                    next={nextRun}
-                    screenshots={listCounts.changes + listCounts.unchanged}
-                    onShowAll={showAllScreenshots}
-                    onShowRejected={rejectedVariant ? showRejected : null}
-                    pullRequestUrl={getPullRequestUrl(model.run)}
-                    onUndo={session.canUndo ? bar.undo : null}
-                  />
-                </PanelSheet>
-              ) : (
-                <PanelSheet className={besideListClass}>
-                  {/* A frame, so the variant control takes the radius that is
-                      concentric with the panel. */}
-                  {item && variant && sessionItem && sessionVariant && (
-                    <Frame
-                      $p={2}
-                      className="review-variant-row @container flex flex-none flex-wrap items-center gap-x-3 gap-y-2"
-                    >
-                      <div className="flex min-w-[min(100%,27.5em)] flex-1">
-                        <VariantNav
-                          item={sessionItem}
-                          variant={sessionVariant}
-                          onStep={stepVariant}
-                          onSelect={(variantKey) =>
-                            selectVariant(
-                              sessionItem.variants.findIndex((entry) => entry.key === variantKey),
-                            )
-                          }
-                        />
-                      </div>
-                      {pixelLine && (
-                        <Text className="flex-none text-xs ak-ink-60 tabular-nums @max-[44rem]:hidden">
-                          {pixelLine}
-                        </Text>
-                      )}
-                      <Button
-                        $border
-                        ref={detailsTrigger}
-                        className="ms-auto flex-none"
-                        aria-label="Details"
-                        aria-expanded={detailsOpen}
-                        aria-controls="capture-details"
-                        onClick={() => setDetailsOpen((open) => !open)}
-                      >
-                        <ButtonSlot>
-                          <Settings2 />
-                        </ButtonSlot>
-                        <ButtonLabel>Details</ButtonLabel>
-                      </Button>
-                    </Frame>
-                  )}
-                  <Frame $p={2} className="flex min-h-0 flex-1 flex-col gap-2 pt-0">
-                    {item && variant ? (
-                      <StageHost
-                        stage={stage}
-                        model={model}
-                        variant={variant}
-                        terminal={terminalComparison}
-                        busy={busy}
-                        onRetryImages={retryImages}
-                      />
-                    ) : (
-                      <div className="grid min-h-0 flex-1 content-start gap-1 p-4">
-                        <Text render={<h2 />}>No screenshots to compare</Text>
-                        <Text render={<p />}>
-                          {model.reviewReady
-                            ? "This run contains no screenshots to review."
-                            : "Images will appear after the complete run is processed."}
-                        </Text>
-                      </div>
+                    className={cx(
+                      "flex w-88 flex-none flex-col border-e border-(--ak-edge) max-lg:hidden",
+                      !listOpen && "hidden",
                     )}
-                  </Frame>
-                  <BarHost bar={bar} />
-                </PanelSheet>
-              )}
-            </HeadingLevel>
+                  >
+                    <ScreenshotList list={list} className="flex-1" />
+                  </Layer>
+                  {narrowListOpen && (
+                    <Layer
+                      $darken={0.3}
+                      render={<nav aria-label="Screenshots" />}
+                      className="flex min-w-0 flex-1 flex-col lg:hidden"
+                    >
+                      <Frame $p={2} className="flex-none empty:hidden">
+                        {unchangedFailure}
+                      </Frame>
+                      <ScreenshotList
+                        list={{ ...list, select: selectNarrowRow }}
+                        start={
+                          <IconButton
+                            label="Hide the list"
+                            icon={<PanelLeft />}
+                            aria-expanded
+                            // The button that opened the list goes, so this
+                            // one takes the focus.
+                            autoFocus
+                            onClick={closeNarrowList}
+                          />
+                        }
+                        className="flex-1"
+                      />
+                    </Layer>
+                  )}
+                  {showResult && runResult ? (
+                    <div
+                      className={cx(
+                        "flex min-w-0 flex-1 flex-col lg:overflow-y-auto",
+                        narrowListOpen && "max-lg:hidden",
+                      )}
+                    >
+                      <Frame $p={3} className="grid flex-none gap-2 empty:hidden">
+                        {runError}
+                        {unchangedFailure}
+                      </Frame>
+                      <Result
+                        model={model}
+                        result={runResult}
+                        next={nextRun}
+                        screenshots={
+                          unchanged.complete ? listCounts.changes + listCounts.unchanged : undefined
+                        }
+                        onShowAll={showAllScreenshots}
+                        onShowRejected={rejectedVariant ? showRejected : null}
+                        pullRequestUrl={getPullRequestUrl(model.run)}
+                        onUndo={session.canUndo ? bar.undo : null}
+                      />
+                    </div>
+                  ) : (
+                    <div
+                      className={cx(
+                        "flex min-w-0 flex-1 flex-col",
+                        narrowListOpen && "max-lg:hidden",
+                      )}
+                    >
+                      <Frame
+                        $p={2}
+                        className={cx(
+                          panelHeader,
+                          "flex flex-none flex-wrap items-center gap-x-4 gap-y-2 border-b border-(--ak-edge)",
+                        )}
+                      >
+                        <div className="max-lg:hidden">
+                          <IconButton
+                            label={listOpen ? "Hide the list" : "Show the list"}
+                            shortcut={["["]}
+                            icon={<PanelLeft />}
+                            aria-expanded={listOpen}
+                            aria-keyshortcuts={shortcuts ? "[" : undefined}
+                            onClick={() => setListOpen(!listOpen)}
+                          />
+                        </div>
+                        <div className="lg:hidden">
+                          <IconButton
+                            label="Show the list"
+                            icon={<PanelLeft />}
+                            aria-expanded={false}
+                            onClick={() => setNarrowListOpen(true)}
+                          />
+                        </div>
+                        {sessionItem && (
+                          <div className="min-w-32 flex-1 ps-1">
+                            <Heading $level={5} className="truncate">
+                              {sessionItem.label}
+                            </Heading>
+                            <Text $ink={60} render={<p />} className="truncate">
+                              {itemContext}
+                              {variant && ` · ${getChangeWords(variant)}`}
+                            </Text>
+                          </div>
+                        )}
+                        {sessionItem && sessionVariant && (
+                          <VariantPicker
+                            item={sessionItem}
+                            variant={sessionVariant}
+                            onSelect={selectVariant}
+                            className="min-w-0 max-lg:order-1 max-lg:basis-full"
+                          />
+                        )}
+                        <div className="flex items-center">
+                          {stepper}
+                          {variant && <CaptureDetails model={model} variant={variant} />}
+                        </div>
+                      </Frame>
+                      <Frame $p={3} className="grid flex-none gap-2 empty:hidden">
+                        {notices}
+                      </Frame>
+                      <div className="relative flex min-h-0 flex-1 flex-col max-lg:min-h-64">
+                        {item && variant ? (
+                          <StageHost
+                            stage={stage}
+                            model={model}
+                            variant={variant}
+                            terminal={terminalComparison}
+                            busy={busy}
+                            onRetryImages={retryImages}
+                          />
+                        ) : (
+                          <EmptyState
+                            icon={Images}
+                            title={model.reviewReady ? "No screenshots" : "No screenshots yet"}
+                            className="my-auto"
+                          >
+                            {model.reviewReady
+                              ? "This run has no screenshot to review."
+                              : "They show here when the run is complete."}
+                          </EmptyState>
+                        )}
+                      </div>
+                      {/* A narrow page has no room for the list. */}
+                      <div className="flex-none border-t border-(--ak-edge) lg:hidden">
+                        <Filmstrip list={list} />
+                      </div>
+                      <Frame
+                        $p={2}
+                        id={reviewActionsId}
+                        tabIndex={-1}
+                        role="region"
+                        aria-label="Review actions"
+                        className="@container/bar flex flex-none flex-wrap items-center gap-x-4 gap-y-2 border-t border-(--ak-edge)"
+                      >
+                        {/* The status line is the first element in each layout, so
+                            its live region stays mounted, and its recovery
+                            buttons come before the controls in the Tab order. */}
+                        <div
+                          className={cx(
+                            "px-2",
+                            recovers
+                              ? "basis-full"
+                              : // Two lines use the padding of the bar, so the
+                                // bar keeps its height. A narrow bar has a row
+                                // for the line, also before its first text.
+                                "min-w-40 flex-1 @max-[40rem]/bar:min-h-lh @max-[40rem]/bar:basis-full @min-[40rem]/bar:order-1 @min-[40rem]/bar:-my-1",
+                          )}
+                        >
+                          <StatusLine message={message} onActionDone={focusWorkspace} />
+                        </div>
+                        {!takeover && bar.view && <ViewControls view={bar.view} />}
+                        {/* A read-only run takes no decision, so it shows no
+                            control for one. */}
+                        {hasDecisions && (
+                          <div className="order-2 ms-auto">
+                            <DecisionControls decisions={decisions} />
+                          </div>
+                        )}
+                      </Frame>
+                    </div>
+                  )}
+                </HeadingLevel>
+              </div>
+            </ShellFull>
           </ShellMainBody>
         </ShellMain>
-        <CaptureDetailsPanel
-          model={model}
-          variant={variant}
-          runStatus={runStatus}
-          open={detailsOpen}
-          narrow={narrow}
-          onClose={() => setDetailsOpen(false)}
-          trigger={detailsTrigger}
+        <RunApprovalDialog
+          counts={approval}
+          onClose={() => setApproval(null)}
+          onApprove={() => session.approveRun(selection)}
         />
+        <ShortcutsDialog groups={reviewKeyGroups} />
       </Shell>
     </HeadingLevel>
   );

@@ -13,8 +13,6 @@ interface UnchangedScreenshotsParams {
 export interface UnchangedScreenshots {
   /** The items of the first response with each loaded unchanged screenshot. */
   items: ReviewItem[];
-  /** The unchanged screenshots of the run, loaded or not. */
-  count: number;
   complete: boolean;
   failed: boolean;
   /** The page of the selected screenshot is not yet known. */
@@ -134,7 +132,6 @@ export function useUnchangedScreenshots({
 
   return {
     items,
-    count: model.unchanged.count,
     complete,
     failed: status === "failed",
     // A link with no variant waits for each page.

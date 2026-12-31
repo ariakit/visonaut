@@ -77,7 +77,9 @@ test("an unknown URL shows the not found page with the shell and a link to the Q
   await expect(page).toHaveTitle("Page not found · Visonaut");
   await expect(page.getByRole("navigation", { name: "Pages" })).toBeVisible();
   await page.getByRole("link", { name: "Open the Queue" }).click();
-  await expect(page.getByRole("heading", { name: "Queue", level: 1 })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Everything is reviewed", level: 1 }),
+  ).toBeVisible();
 });
 
 for (const path of pages) {
@@ -88,7 +90,7 @@ for (const path of pages) {
     // The page has no header and no navigation, and its main button has the focus.
     await expect(page.getByRole("navigation")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Sign in with GitHub" })).toBeFocused();
-    await expect(page.getByText("Needs write access")).toBeVisible();
+    await expect(page.getByText("You need write access to the repository.")).toBeVisible();
   });
 
   test(`${path} shows the one no access page when the account has no write access`, async ({
@@ -100,7 +102,7 @@ for (const path of pages) {
     await expect(page.getByRole("navigation")).toHaveCount(0);
     // Two ways forward: another account, or GitHub.
     await expect(page.getByRole("button", { name: "Use another account" })).toBeFocused();
-    await expect(page.getByRole("link", { name: "Back to GitHub" })).toHaveAttribute(
+    await expect(page.getByRole("link", { name: "Go to GitHub" })).toHaveAttribute(
       "href",
       "https://github.com",
     );
@@ -128,8 +130,9 @@ test("the no access page names the account and signs it out", async ({ page }) =
   await expect(page.getByRole("heading", { name: "History", level: 1 })).toBeVisible();
   denied = true;
   await readAgain(page);
-  await expect(page.getByRole("heading", { name: "No write access" })).toBeVisible();
-  await expect(page.getByRole("main")).toContainText("@octo-maintainer");
+  await expect(
+    page.getByRole("heading", { name: "octo-maintainer has no write access", level: 1 }),
+  ).toBeVisible();
   await expect(page.getByRole("main")).toContainText(
     "Write access to this repository is required.",
   );
@@ -162,7 +165,7 @@ test("a sign-out that the service refuses keeps the no access page with a way fo
   // The page stays, and both ways forward still work.
   await expect(page.getByRole("heading", { name: "No write access", level: 1 })).toBeVisible();
   await expect(useAnother).not.toHaveAttribute("aria-busy");
-  await expect(page.getByRole("link", { name: "Back to GitHub" })).toHaveAttribute(
+  await expect(page.getByRole("link", { name: "Go to GitHub" })).toHaveAttribute(
     "href",
     "https://github.com",
   );
@@ -181,13 +184,15 @@ test("the sign-in page names the repository of the document, also after a later 
       : route.fulfill({ status: 401, json: { error: { code: "sign_in_required" } } }),
   );
   await page.goto(`${entry("/")}&documentRead`);
-  await expect(page.getByRole("heading", { name: "Queue", level: 1 })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Everything is reviewed", level: 1 }),
+  ).toBeVisible();
   // The session ends. The read of the browser has no context of the server.
   signedIn = false;
   await readAgain(page);
   const main = page.getByRole("main");
   await expect(main.getByRole("heading", { name: "Sign in to review", level: 1 })).toBeVisible();
-  await expect(main).toContainText("ariakit/ariakit");
+  await expect(main).toContainText("You need write access to ariakit/ariakit.");
 });
 
 test("the sign-in page names no repository when the document has none", async ({ page }) => {
@@ -195,7 +200,7 @@ test("the sign-in page names no repository when the document has none", async ({
   await page.goto(entry("/"));
   const main = page.getByRole("main");
   await expect(main.getByRole("heading", { name: "Sign in to review", level: 1 })).toBeVisible();
-  await expect(main.locator("p")).toHaveText(["Needs write access"]);
+  await expect(main.locator("p")).toHaveText(["You need write access to the repository."]);
 });
 
 test("a sign-in returns to the page, and a failed sign-in returns to it with its reason", async ({
@@ -270,15 +275,14 @@ test("after HTTP 429, the sign-in button is off for the time that the service na
 });
 
 // The shape has the panel of the page, so the page does not move when the run
-// arrives, with the list open, in a wide and in a narrow window. The shape has
-// the list open: the server renders it, and the saved state is on the client.
+// arrives. The bar has one row in a wide window only, as in the shape.
 const shapeSizes = [
-  { name: "a wide window", width: 1280, height: 900 },
-  { name: "a middle window", width: 900, height: 900 },
-  { name: "a narrow window", width: 390, height: 844 },
+  { name: "a wide window", width: 1280, height: 900, oneRow: true },
+  { name: "a middle window", width: 900, height: 900, oneRow: false },
+  { name: "a narrow window", width: 390, height: 844, oneRow: false },
 ] as const;
 
-for (const { name, width, height } of shapeSizes) {
+for (const { name, width, height, oneRow } of shapeSizes) {
   test(`the shape of the run page has the panel of the page in ${name}`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     let release = () => {};
@@ -293,30 +297,32 @@ for (const { name, width, height } of shapeSizes) {
       return route.fulfill({ json: compactReviewModel(fixtureModel()) });
     });
     await page.goto(entry("/runs/run-42"));
-    const loading = page.getByLabel("Loading run");
-    await expect(loading).toHaveAttribute("aria-busy", "true");
-    const loadingSheet = await loading.locator(":scope > :last-child").boundingBox();
-    // The last block of the sheet is the bottom row, the place of the bar.
-    const loadingRow = await loading.locator(":scope > :last-child > :last-child").boundingBox();
+    await expect(page.getByRole("main")).toHaveAttribute("aria-busy", "true");
+    // The shape has no names, so its place finds it: the list, then the panel,
+    // whose last block is the bottom row, the place of the bar.
+    const heading = page.getByRole("heading", { name: "Loading the run", level: 1 });
+    const shape = heading.locator("xpath=following-sibling::*[1]");
+    const loadingPanel = await shape.locator(":scope > :last-child").boundingBox();
+    const loadingRow = await shape.locator(":scope > :last-child > :last-child").boundingBox();
+    // A scrollbar of the shape would go away with the run and move the page.
+    expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(height);
     release();
     await expect(page.locator('[data-evidence="ready"]')).toBeVisible();
-    const sheet = await page
-      .getByRole("region", { name: "Selected variant", exact: true })
-      .locator("../..")
-      .boundingBox();
-    const row = await page
-      .getByRole("region", { name: "Review actions", exact: true })
-      .boundingBox();
-    if (!loadingSheet || !loadingRow || !sheet || !row) throw new Error("Missing the panel sheet.");
-    expect(loadingSheet.x).toBeCloseTo(sheet.x, 0);
-    expect(loadingSheet.y).toBeCloseTo(sheet.y, 0);
-    expect(loadingSheet.width).toBeCloseTo(sheet.width, 0);
-    expect(loadingSheet.height).toBeCloseTo(sheet.height, 0);
+    const bar = page.getByRole("region", { name: "Review actions", exact: true });
+    const row = await bar.boundingBox();
+    const panel = await bar.locator("..").boundingBox();
+    if (!loadingPanel || !loadingRow || !panel || !row) throw new Error("Missing the panel.");
+    expect(loadingPanel.x).toBeCloseTo(panel.x, 0);
+    expect(loadingPanel.y).toBeCloseTo(panel.y, 0);
+    expect(loadingPanel.width).toBeCloseTo(panel.width, 0);
+    expect(loadingPanel.height).toBeCloseTo(panel.height, 0);
+    expect(loadingRow.width).toBeCloseTo(row.width, 0);
+    expect(loadingRow.y + loadingRow.height).toBeCloseTo(row.y + row.height, 0);
+    if (!oneRow) return;
     // The bottom row has the place and the height of the bar, so the controls
     // and the stage do not move when the run arrives.
     expect(loadingRow.y).toBeCloseTo(row.y, 0);
     expect(loadingRow.height).toBeCloseTo(row.height, 0);
-    expect(loadingRow.width).toBeCloseTo(row.width, 0);
   });
 }
 
@@ -352,10 +358,10 @@ test("a click on a run shows the shape of the run page at once", async ({ page }
   });
   await page.clock.install();
   await page.goto(entry("/"));
-  await page.getByRole("link", { name: "Review", exact: true }).click();
+  await page.getByRole("link", { name: "Review 2 changes", exact: true }).click();
   // No time passes on the clock of the page: the shape is there with no wait.
-  await expect(page.getByLabel("Loading run")).toHaveAttribute("aria-busy", "true");
-  await expect(page.getByRole("heading", { name: "Queue", level: 1 })).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Loading the run");
+  await expect(page.getByRole("main")).toHaveAttribute("aria-busy", "true");
   // The header of the run page, with the way back, and no sentence about the
   // access check.
   await expect(page.getByRole("link", { name: "Queue" })).toBeVisible();
@@ -365,9 +371,7 @@ test("a click on a run shows the shape of the run page at once", async ({ page }
   await expect(page.locator('[data-evidence="ready"]')).toBeVisible();
 });
 
-test("a run that does not load has Retry at the width of its label, and Retry reads again", async ({
-  page,
-}) => {
+test("a run that does not load says why, and Try again reads again", async ({ page }) => {
   let fail = true;
   await page.route("**/api/**", (route) => {
     const path = new URL(route.request().url()).pathname;
@@ -383,13 +387,17 @@ test("a run that does not load has Retry at the width of its label, and Retry re
     return route.fulfill({ json: compactReviewModel(fixtureModel()) });
   });
   await page.goto(entry("/runs/run-42"));
-  const retry = page.getByRole("button", { name: "Retry" });
-  await expect(page.getByRole("alert")).toHaveText("The service is temporarily unavailable.");
-  const card = await page.getByRole("alert").locator("..").boundingBox();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("This run did not open");
+  const alert = page.getByRole("alert");
+  await expect(alert.getByRole("paragraph")).toHaveText("The service is temporarily unavailable.");
+  // The header of the app stays, so the page has more than one way forward.
+  await expect(page.getByRole("navigation", { name: "Pages" })).toBeVisible();
+  const retry = alert.getByRole("button", { name: "Try again" });
+  // The button has the width of its label.
+  const main = await page.getByRole("main").boundingBox();
   const button = await retry.boundingBox();
-  if (!card || !button) throw new Error("Missing the error card or its button.");
-  // The button starts at the start of the card and does not fill its width.
-  expect(button.width).toBeLessThan(card.width / 4);
+  if (!main || !button) throw new Error("Missing the page or its button.");
+  expect(button.width).toBeLessThan(main.width / 4);
   fail = false;
   await retry.click();
   await expect(page.locator('[data-evidence="ready"]')).toBeVisible();
@@ -406,9 +414,9 @@ test("a page that fails shows the one error screen below the header, with Reload
   );
   await page.goto(entry("/history"));
   await expect(
-    page.getByRole("heading", { name: "This page could not be shown", level: 1 }),
+    page.getByRole("heading", { name: "This page did not load", level: 1 }),
   ).toBeVisible();
-  await expect(page.getByRole("alert")).toContainText("Reload the page to try again.");
+  await expect(page.getByRole("alert")).toContainText("Reload the page to get it again.");
   await expect(page).toHaveTitle("Error · Visonaut");
   // One header: the header of the layout route stays, with its navigation.
   await expect(page.getByRole("banner")).toHaveCount(1);

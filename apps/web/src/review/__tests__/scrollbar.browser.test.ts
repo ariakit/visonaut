@@ -4,7 +4,15 @@ import type { Page } from "@playwright/test";
 // Headless Chrome hides the scrollbars. A classic scrollbar takes its width
 // from the page and not from the window, so this file shows them (audit
 // decision D-RES-04).
-test.use({ launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"] } });
+test.use({
+  launchOptions: [
+    // The options of the config stay, such as the path of the browser.
+    async ({ launchOptions }, use) => {
+      await use({ ...launchOptions, ignoreDefaultArgs: ["--hide-scrollbars"] });
+    },
+    { scope: "worker" },
+  ],
+});
 
 declare global {
   interface Window {
@@ -21,8 +29,9 @@ function frames(page: Page, count: number) {
   }, count);
 }
 
-// From 1,024 to 1,038 px, a media query of the window says wide, and the shell
-// is narrower than 64rem: the band where the two conditions do not agree.
+// From 1,024 to 1,038 px, a media query of the window says wide, and the page
+// is narrower than 64rem: the band where a condition on the width of the page
+// does not agree with the media query.
 const widths = Array.from({ length: 15 }, (_, index) => 1024 + index);
 
 for (const width of widths) {
@@ -45,29 +54,33 @@ for (const width of widths) {
     await page.addStyleTag({
       content: "html { overflow-y: scroll; } ::-webkit-scrollbar { width: 15px; }",
     });
-    // A media query reads the window. The shell has 15 px less, less than the
-    // 64rem that its sidebar needs.
+    // A media query reads the window. The page has 15 px less, less than the
+    // 64rem of a wide window.
     await expect
       .poll(() =>
         page.evaluate(() => ({ window: innerWidth, page: document.documentElement.clientWidth })),
       )
       .toEqual({ window: width, page: width - 15 });
-    await page.getByRole("button", { name: "Show list", exact: true }).first().click();
-    // The narrow shell shows the list in the page, above the variant row.
+    // The window is wide, so the page has the list at its side, and one button
+    // for it. A narrow page has the list in the place of the stage.
     const list = page.getByRole("navigation", { name: "Screenshots" });
+    const stage = page.getByRole("region", { name: "Selected variant", exact: true });
+    const show = page.getByRole("button", { name: "Show the list", exact: true });
+    const hide = page.getByRole("button", { name: "Hide the list", exact: true });
+    await expect(list).toBeVisible();
+    await hide.click();
+    await expect(list).toBeHidden();
+    await frames(page, 20);
+    await expect(show).toBeVisible();
+    await expect(list).toBeHidden();
+    expect(await page.evaluate(() => window.layoutLoops)).toBe(0);
+    await show.click();
     await expect(list).toBeVisible();
     await expect(list.locator("a[data-row]").first()).toBeVisible();
-    await expect(page.getByRole("dialog")).toHaveCount(0);
     await frames(page, 20);
+    await expect(hide).toBeVisible();
     await expect(list).toBeVisible();
-    expect(await page.evaluate(() => window.layoutLoops)).toBe(0);
-    await page.getByRole("button", { name: "Hide list", exact: true }).first().click();
-    await expect(list).toBeHidden();
-    await frames(page, 20);
-    await expect(
-      page.getByRole("button", { name: "Show list", exact: true }).first(),
-    ).toBeVisible();
-    await expect(list).toBeHidden();
+    await expect(stage).toBeVisible();
     expect(await page.evaluate(() => window.layoutLoops)).toBe(0);
   });
 }

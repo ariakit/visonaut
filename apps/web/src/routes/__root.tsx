@@ -1,9 +1,9 @@
 import { createRootRoute, HeadContent, Link, Outlet, Scripts } from "@tanstack/react-router";
-import { ButtonLabel } from "../components/ariakit/components/button.ariakit.react.tsx";
-import { ShellMain, ShellMainBody } from "../components/ariakit/components/shell.ariakit.react.tsx";
-import { Text } from "../components/ariakit/components/text.ariakit.react.tsx";
-import { ControlButton } from "../components/control-button.tsx";
-import { AppShell } from "../components/kit/shell.tsx";
+import { Compass } from "lucide-react";
+import { listDisplayScript } from "../components/kit/list/list-display.ts";
+import { EmptyState } from "../components/kit/notice.tsx";
+import { AppShell, PageMain } from "../components/kit/shell.tsx";
+import { Button } from "../components/ui/button.tsx";
 import { pageTitle } from "../page-title.ts";
 import "../styles.css";
 
@@ -18,6 +18,9 @@ export const Route = createRootRoute({
       { name: "robots", content: "noindex, nofollow" },
     ],
     links: [{ rel: "icon", type: "image/svg+xml", href: "/favicon.svg" }],
+    // Each document has it, so the loading shape of a run is right also after
+    // a click in the Queue.
+    scripts: [{ children: listDisplayScript }],
   }),
   component: Root,
   notFoundComponent: NotFound,
@@ -27,26 +30,27 @@ export const Route = createRootRoute({
 function NotFound() {
   return (
     <AppShell>
-      <ShellMain $maxWidth="70rem" $p="clamp(1rem, 3vw, 2.5rem)">
-        <ShellMainBody className="mx-auto grid w-full max-w-xl justify-items-start gap-4 py-8 sm:py-16">
-          <Text render={<h1 />} className="text-2xl font-semibold tracking-tight">
-            Page not found
-          </Text>
-          <Text render={<p />} className="ak-ink-60">
-            Visonaut has no page at this address.
-          </Text>
-          <ControlButton $layer="brand" render={<Link to="/" />}>
-            <ButtonLabel>Open the Queue</ButtonLabel>
-          </ControlButton>
-        </ShellMainBody>
-      </ShellMain>
+      <PageMain>
+        <EmptyState
+          icon={Compass}
+          title="Page not found"
+          action={
+            <Button $layer="brand" render={<Link to="/" />}>
+              Open the Queue
+            </Button>
+          }
+        >
+          Visonaut has no page at this address.
+        </EmptyState>
+      </PageMain>
     </AppShell>
   );
 }
 
 function Root() {
   return (
-    <html lang="en" className="[font-synthesis:none]">
+    // The script of the head sets attributes here before hydration.
+    <html lang="en" className="[font-synthesis:none]" suppressHydrationWarning>
       <head>
         <HeadContent />
       </head>

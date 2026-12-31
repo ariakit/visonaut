@@ -9,10 +9,8 @@ import { ChevronsLeftRight } from "lucide-react";
 import { useLayoutEffect, useState } from "react";
 import type { CSSProperties, PointerEvent, ReactNode } from "react";
 import type { EvidenceRole, ImageEvidence } from "../../../review/use-evidence.ts";
-import { Frame } from "../../ariakit/components/frame.ariakit.react.tsx";
-import type { FrameProps } from "../../ariakit/components/frame.ariakit.react.tsx";
-import { Well } from "../surfaces.tsx";
-import { iconStroke } from "../tokens.ts";
+import { Frame } from "../../ui/frame.tsx";
+import type { FrameProps } from "../../ui/frame.tsx";
 import type { ViewMode } from "../view-types.ts";
 import { ImageLabel, MaskPicture, Picture, PixelGrid, RegionBoxes, SizeBand } from "./canvas.tsx";
 import type { Edges, PictureStatus } from "./canvas.tsx";
@@ -36,6 +34,11 @@ const labelRoom = 9.5;
 const nameRoom = 4;
 // A swipe shows the size on both labels only when the image has this width.
 const twoSizesWidth = 24;
+
+// The squares that image editors show behind an image. They say where the
+// image ends, also for a screenshot with the color of the page.
+const transparencyGrid =
+  "bg-[repeating-conic-gradient(color-mix(in_srgb,currentColor_6%,transparent)_0_25%,transparent_0_50%)] bg-size-[1rem_1rem] forced-colors:bg-none";
 
 /** The width of an element in pixels, or 0 without an element. */
 function useElementWidth() {
@@ -110,7 +113,7 @@ function SwipeHandle({ position, onChange }: SwipeHandleProps) {
         aria-hidden
         className="pointer-events-none absolute top-1/2 left-1/2 -translate-1/2"
       >
-        <ChevronsLeftRight strokeWidth={iconStroke} className="size-4" />
+        <ChevronsLeftRight strokeWidth={2} className="size-4" />
       </Frame>
     </div>
   );
@@ -479,12 +482,16 @@ export function ReviewStage({
     return { left, right: left + statusWidth };
   };
   return (
-    <Well
+    <Frame
       ref={setRoot}
       role="group"
       aria-label={name ? `Images of ${name}` : "Images"}
       {...props}
-      className={cx("relative grid min-h-0 min-w-0 overflow-clip select-none", className)}
+      className={cx(
+        "relative grid min-h-0 min-w-0 overflow-clip select-none",
+        transparencyGrid,
+        className,
+      )}
     >
       <div className={cx("grid min-h-0 min-w-0", mode === "side" && "grid-cols-2 gap-3")}>
         {contents.map((content, index) => (
@@ -516,6 +523,6 @@ export function ReviewStage({
       <span role="status" className="sr-only">
         {`${modeNames[mode]}${hasMaskLayer(subject) ? `, mask ${mask ? "on" : "off"}` : ""}`}
       </span>
-    </Well>
+    </Frame>
   );
 }

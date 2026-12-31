@@ -9,40 +9,7 @@ import { formatKeySegment, getVariantWords, variantAxisOrder } from "../componen
 import type { ReviewStatus } from "../components/kit/status.tsx";
 import type { ReviewItem, ReviewVariant } from "./model.ts";
 import { needsReview } from "./navigation.ts";
-
-/**
- * The typed axes of a variant. The five fixed axes come from the label parts.
- * The viewport and the style are only inside the key: the Ariakit consumer
- * builds it as framework, project, viewport, style, color scheme, contrast,
- * and forced colors with hyphens between them. For another key format, the
- * two are absent.
- */
-export function getVariantAxes(variant: Pick<ReviewVariant, "key" | "labelParts">): VariantAxes {
-  const values: Partial<Record<string, string>> = {};
-  for (const part of variant.labelParts ?? []) {
-    values[part.kind] = part.value;
-  }
-  const axes: VariantAxes = {
-    framework: values.framework === "solid" ? "solid" : "react",
-    browser:
-      values.browser === "firefox" || values.browser === "webkit" ? values.browser : "chromium",
-    colorScheme: values.colorScheme === "dark" ? "dark" : "light",
-    contrast: values.contrast === "more" ? "more" : "no-preference",
-    forcedColors: values.forcedColors === "active" ? "active" : "none",
-  };
-  const start = `${values.framework}-`;
-  const end = `-${values.colorScheme}-${values.contrast}-${values.forcedColors}`;
-  const { key } = variant;
-  if (key.startsWith(start) && key.endsWith(end) && key.length > start.length + end.length) {
-    const middle = key.slice(start.length, key.length - end.length).split("-");
-    const [, viewport, style] = middle;
-    if (middle.length === 3 && viewport && style) {
-      axes.viewport = viewport;
-      axes.style = style;
-    }
-  }
-  return axes;
-}
+import { getVariantAxes } from "./variant-order.ts";
 
 /** The state of one variant, as the list and the variant control show it. */
 export function getVariantStatus(

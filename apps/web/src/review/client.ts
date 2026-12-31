@@ -15,6 +15,7 @@ import type {
   ReviewVariant,
   ReviewVariantPart,
 } from "./model.ts";
+import { orderVariants } from "./variant-order.ts";
 
 function record(value: unknown): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -170,7 +171,7 @@ function item(value: unknown, shared: SharedReviewEvidence): ReviewItem {
   return {
     key: string(data.key),
     name: string(data.name),
-    variants: values(data.variants).map((value) => variant(value, shared)),
+    variants: orderVariants(values(data.variants).map((value) => variant(value, shared))),
   };
 }
 

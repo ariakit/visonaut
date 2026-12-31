@@ -34,8 +34,6 @@ export interface ScreenshotListState {
    * result of a search that no change matches. Null for every other list.
    */
   families: readonly ListFamily[] | null;
-  /** True when `families` is the result of a search that no change matches. */
-  fallback: boolean;
   /** False while the unchanged screenshots load. */
   familiesReady: boolean;
   isFamilyOpen(family: string): boolean;
@@ -43,7 +41,6 @@ export interface ScreenshotListState {
   /** The family labels of the whole run, by family. */
   labels: ReadonlyMap<string, string>;
   selectedKey: string | null;
-  selectedVariantKey: string | null;
   /** The screenshot keys that the arrow keys step through, in list order. */
   order: readonly string[];
   /** The place of the selected screenshot in `order`, or -1. */
@@ -67,17 +64,16 @@ const mostOpenMatches = 60;
  * `step`, so the keys follow the list on screen.
  * @example
  * const list = useScreenshotList(session);
- * usePageKeys({
- *   arrowup: () => list.step(-1),
- *   arrowdown: () => list.step(1),
- * });
  * <ScreenshotList list={list} />
  */
 export function useScreenshotList(session: ScreenshotListSession): ScreenshotListState {
   const [filter, setFilter] = useState(defaultListFilter);
   const [openFamilies, setOpenFamilies] = useState<ReadonlySet<string>>(() => new Set());
-  const [comparingOpen, setComparingOpen] = useState(false);
   const { items, selection, selectItem } = session;
+  // A run that only compares has no other rows, so its group is open.
+  const [comparingOpen, setComparingOpen] = useState(
+    () => !filterList(items, defaultListFilter).items.length,
+  );
 
   const result = useMemo(() => filterList(items, filter), [items, filter]);
   // The session gives each family its label of the whole run.
@@ -133,13 +129,11 @@ export function useScreenshotList(session: ScreenshotListSession): ScreenshotLis
     comparingOpen,
     setComparingOpen,
     families,
-    fallback,
     familiesReady: session.unchangedReady,
     isFamilyOpen: (family) => searchOpens || openFamilies.has(family),
     setFamilyOpen,
     labels,
     selectedKey,
-    selectedVariantKey: selection?.variantKey ?? null,
     order,
     position,
     step: (direction) => {

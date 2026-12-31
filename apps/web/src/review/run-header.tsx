@@ -1,51 +1,33 @@
-// The header of the review page, as the lab page has it: the way back, the
-// run, the screenshot on the stage, and the progress of the review. The
-// facts of the run (commit, attempt, baseline) are in the popover of the run.
+// The header of the review page: the way back, the name of the run with its
+// facts, and how much is left.
 
-import * as ak from "@ariakit/react";
 import { Link } from "@tanstack/react-router";
-import { cx } from "clava";
-import {
-  ArrowLeft,
-  ArrowUpRight,
-  ChevronDown,
-  ChevronUp,
-  GitBranch,
-  GitPullRequest,
-  PanelLeft,
-} from "lucide-react";
+import { ArrowLeft, ArrowUpRight, ChevronDown, Keyboard } from "lucide-react";
 import type { ReactNode } from "react";
 import { useAppSession } from "../app-session.tsx";
 import {
-  Button,
-  ButtonLabel,
-  ButtonSlot,
-} from "../components/ariakit/components/button.ariakit.react.tsx";
+  getExternalLinkProps,
+  Hint,
+  IconButton,
+  MenuItem,
+  MenuSeparator,
+} from "../components/kit/controls.tsx";
+import { formatCount, shortSha } from "../components/kit/format.ts";
+import { useShortcuts } from "../components/kit/keys.tsx";
+import { CountBadge, ReviewBar } from "../components/kit/run-row.tsx";
+import { SessionMenu } from "../components/kit/shell.tsx";
+import { overlayText } from "../components/kit/tokens.ts";
+import { Button, ButtonLabel, ButtonSlot } from "../components/ui/button.tsx";
 import {
   Popover,
   PopoverDisclosure,
   PopoverHeading,
   PopoverProvider,
-} from "../components/ariakit/components/popover.ariakit.react.tsx";
-import { Separator } from "../components/ariakit/components/separator.ariakit.react.tsx";
-import {
-  ShellHeader,
-  ShellHeaderCenter,
-  ShellHeaderEnd,
-  ShellHeaderStart,
-} from "../components/ariakit/components/shell.ariakit.react.tsx";
-import { TextFrame } from "../components/ariakit/components/text-frame.ariakit.react.tsx";
-import { Text } from "../components/ariakit/components/text.ariakit.react.tsx";
-import { Hint, IconButton } from "../components/kit/controls.tsx";
-import { formatCount, shortSha } from "../components/kit/format.ts";
-import { ReviewBar } from "../components/kit/run-row.tsx";
-import type { SessionItem } from "../components/kit/session.ts";
-import { getExternalLinkProps } from "../components/kit/shell.tsx";
-import { iconStroke, mono, overlayRoot, secondary, tertiary } from "../components/kit/tokens.ts";
-import { UserMenu } from "../components/user-menu.tsx";
-import { ShortcutControls } from "./shortcut-help.tsx";
+} from "../components/ui/popover.tsx";
+import { ShellEnd, ShellHeader, ShellStart } from "../components/ui/shell.tsx";
+import { Text } from "../components/ui/text.tsx";
 import type { ReviewModel } from "./model.ts";
-import { getClosedWords, getRunProgress } from "./run-words.ts";
+import { getClosedWords, getRunProgress, getRunStateWords } from "./run-words.ts";
 
 export interface RunIdentity {
   /** The pull request number, when the run has one. */
@@ -84,354 +66,188 @@ export function getPullRequestUrl(run: ReviewModel["run"]) {
   return `https://github.com/${run.repository}/pull/${number}`;
 }
 
-/** The way back to the Queue: the first control of the header. */
-export function QueueButton() {
-  return (
-    <Hint label="Queue">
-      <Button aria-label="Queue" render={<Link to="/" />}>
-        <ButtonSlot>
-          <ArrowLeft strokeWidth={iconStroke} />
-        </ButtonSlot>
-      </Button>
-    </Hint>
-  );
-}
-
-interface FactProps {
+export interface FactProps {
   label: string;
   children: ReactNode;
 }
 
-function Fact({ label, children }: FactProps) {
+/** One fact of a list that people search by name. */
+export function Fact({ label, children }: FactProps) {
   return (
-    <>
-      <Text render={<dt />} className={secondary}>
+    <div className="grid grid-cols-[7rem_minmax(0,1fr)] gap-3">
+      <Text $ink={60} render={<dt />}>
         {label}
       </Text>
-      <dd className="flex min-w-0 items-center gap-1.5">{children}</dd>
-    </>
+      <dd className="min-w-0 wrap-anywhere tabular-nums">{children}</dd>
+    </div>
   );
 }
 
-interface RunCrumbProps {
-  model: ReviewModel;
-}
-
-/** The name of the run. Its popover holds the facts that leave the chrome. */
-function RunCrumb({ model }: RunCrumbProps) {
+function RunName({ model }: { model: ReviewModel }) {
   const { run } = model;
   const identity = getRunIdentity(run);
   const repository = run.repository ? `https://github.com/${run.repository}` : null;
   const pullRequestUrl = getPullRequestUrl(run);
-  const KindIcon = identity.number == null ? GitBranch : GitPullRequest;
+  const loose = run.comparisonSettings?.loose ?? 0;
+  const state = getRunStateWords(run);
   return (
     <PopoverProvider placement="bottom-start">
       <PopoverDisclosure aria-label={`Run ${identity.full}`} className="min-w-0">
-        <ButtonSlot>
-          <KindIcon strokeWidth={iconStroke} />
-        </ButtonSlot>
-        <ButtonLabel $truncate className="min-w-0">
-          <Text className={cx(mono, "font-medium")}>{identity.short}</Text>
-          {identity.title && (
-            <Text className="ms-2 font-normal @max-3xl/shell:hidden">{identity.title}</Text>
+        <ButtonLabel $truncate>
+          {identity.title ?? identity.full}
+          {identity.title && identity.number != null && (
+            <Text $ink={60} $weight="normal">{` ${identity.short}`}</Text>
           )}
         </ButtonLabel>
-        <ButtonSlot $size="sm" $ink={60}>
-          <ChevronDown strokeWidth={2} />
+        <ButtonSlot $ink={60} $size="sm">
+          <ChevronDown />
         </ButtonSlot>
       </PopoverDisclosure>
       <Popover
         portal
         unmountOnHide
         $rounded="xl"
-        $p={3}
-        className={cx(overlayRoot, "grid w-80 gap-3")}
+        $p={4}
+        className={`${overlayText} grid w-88 max-w-[calc(100vw-2rem)] gap-4`}
       >
-        <PopoverHeading className="text-sm font-semibold text-pretty">
+        <PopoverHeading className="font-semibold text-pretty">
           {identity.title ?? identity.full}
         </PopoverHeading>
-        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5">
+        <dl className="grid gap-2">
+          {state && <Fact label="State">{state}</Fact>}
           <Fact label="Commit">
-            <Text className={mono}>{shortSha(run.testedSha)}</Text>
+            <Text $font="mono">{shortSha(run.testedSha)}</Text>
           </Fact>
-          <Fact label="Attempt">
-            <Text className="tabular-nums">{run.attempt}</Text>
-          </Fact>
-          <Fact label="Baseline">
-            <Text className="tabular-nums">{model.baselineRevision}</Text>
-          </Fact>
+          <Fact label="Attempt">{run.attempt}</Fact>
+          <Fact label="Baseline">{formatCount(model.baselineRevision)}</Fact>
+          {loose > 0 && <Fact label="Loose settings">{formatCount(loose, "capture")}</Fact>}
         </dl>
         {repository && (
-          <>
-            <Separator $gap={0} />
-            <div className="grid justify-items-start">
-              {pullRequestUrl && (
-                <Button $size="sm" render={<a {...getExternalLinkProps(pullRequestUrl)} />}>
-                  <ButtonSlot>
-                    <ArrowUpRight strokeWidth={iconStroke} />
-                  </ButtonSlot>
-                  <ButtonLabel>Open pull request</ButtonLabel>
-                </Button>
-              )}
-              <Button
-                $size="sm"
-                render={<a {...getExternalLinkProps(`${repository}/commit/${run.testedSha}`)} />}
-              >
+          <div className="flex flex-wrap gap-2">
+            {pullRequestUrl && (
+              <Button $lightnessPush render={<a {...getExternalLinkProps(pullRequestUrl)} />}>
+                <ButtonLabel>Pull request</ButtonLabel>
                 <ButtonSlot>
-                  <ArrowUpRight strokeWidth={iconStroke} />
+                  <ArrowUpRight />
                 </ButtonSlot>
-                <ButtonLabel>Open commit</ButtonLabel>
               </Button>
-            </div>
-          </>
+            )}
+            <Button
+              $lightnessPush
+              render={<a {...getExternalLinkProps(`${repository}/commit/${run.testedSha}`)} />}
+            >
+              <ButtonLabel>Commit</ButtonLabel>
+              <ButtonSlot>
+                <ArrowUpRight />
+              </ButtonSlot>
+            </Button>
+          </div>
         )}
       </Popover>
     </PopoverProvider>
   );
 }
 
-/** The part of a screenshot key between the family and the leaf, as a note. */
-function getGroupNote(item: SessionItem) {
-  const { group } = item;
-  if (!group) return null;
-  if (group === "page") return null;
-  return group.replace(/\/page$/, "");
-}
-
-export interface ScreenshotStepperProps {
-  /** The screenshot on the stage. Null when the page shows no screenshot. */
-  item: SessionItem | null;
-  /** The family label of the list, without the prefix that most families share. */
-  family?: string | null;
-  /** The position in the order of Up and Down from 0, or -1. */
-  position: number;
-  count: number;
-  listOpen: boolean;
-  onListOpenChange(open: boolean): void;
-  /** The id of the list that the list button shows and hides. */
-  listId?: string;
-  onStep(step: 1 | -1): void;
-  /** False when the keys of the page are off. Then the hints show no key. */
-  shortcuts: boolean;
-  className?: string;
-}
-
-/**
- * Names the screenshot on the stage and steps through the list. It repeats
- * Up and Down for the pointer.
- */
-export function ScreenshotStepper({
-  item,
-  family,
-  position,
-  count,
-  listOpen,
-  onListOpenChange,
-  listId,
-  onStep,
-  shortcuts,
-  className,
-}: ScreenshotStepperProps) {
-  const note = item ? getGroupNote(item) : null;
-  const familyLabel = family ?? item?.family;
-  const keys = (key: string) => (shortcuts ? [key] : undefined);
-  return (
-    <div className={cx("flex max-w-full min-w-0 items-center gap-1", className)}>
-      <IconButton
-        label={listOpen ? "Hide list" : "Show list"}
-        shortcut={keys("[")}
-        aria-expanded={listOpen}
-        aria-controls={listId}
-        aria-keyshortcuts={shortcuts ? "[" : undefined}
-        icon={<PanelLeft strokeWidth={iconStroke} />}
-        onClick={() => onListOpenChange(!listOpen)}
-      />
-      {item && (
-        // The two steps are side by side and before the name, so they stay
-        // in place when the name changes its length.
-        <span className="flex flex-none">
-          <IconButton
-            label="Previous screenshot"
-            shortcut={keys("↑")}
-            disabled={position <= 0}
-            icon={<ChevronUp strokeWidth={iconStroke} />}
-            onClick={() => onStep(-1)}
-          />
-          <IconButton
-            label="Next screenshot"
-            shortcut={keys("↓")}
-            // Outside the order (-1), Next opens its first screenshot.
-            disabled={!count || position >= count - 1}
-            icon={<ChevronDown strokeWidth={iconStroke} />}
-            onClick={() => onStep(1)}
-          />
+function RunProgress({ model, onShowResult }: RunHeaderProps) {
+  const progress = getRunProgress(model);
+  const closed = getClosedWords(model.run);
+  const words = closed ? `${closed} · ${progress.label}` : progress.label;
+  const { shares } = progress;
+  const content = (
+    <>
+      {shares && (
+        <span className="flex w-28 flex-none @max-3xl/shell:hidden">
+          <ReviewBar shares={shares} />
         </span>
       )}
-      {item && (
-        // The prose `Heading` has the margins of a text flow, so the title
-        // is a `Text` with the heading element of its level.
-        <Text
-          render={<ak.Heading />}
-          className="flex min-w-0 items-baseline gap-2 px-1 text-base font-semibold"
-        >
-          {/* The name tells two screenshots apart, so the family gives way
-              first when the two do not fit. */}
-          <Text
-            className={cx(
-              tertiary,
-              "min-w-0 shrink-[9999] truncate text-sm font-normal @max-xl/shell:hidden",
-            )}
-          >
-            {note ? `${familyLabel} · ${note}` : familyLabel}
-          </Text>
-          <span className="min-w-0 truncate">{item.label}</span>
-        </Text>
-      )}
-      {item && (
-        <Text className={cx(tertiary, "flex-none px-1 tabular-nums")}>
-          {`${position < 0 ? "–" : formatCount(position + 1)} / ${formatCount(count)}`}
-        </Text>
-      )}
-    </div>
+      <span className="font-medium whitespace-nowrap tabular-nums">{words}</span>
+    </>
   );
-}
-
-// The bar is 6em wide, so it follows the size of the text.
-const barBox = "block w-24 flex-none self-center";
-
-interface RunProgressProps {
-  model: ReviewModel;
-  /** Shows the result again. With it, the progress is a button. */
-  onShowResult?: (() => void) | null;
-  className?: string;
-}
-
-/**
- * The run progress of the header: the review bar of a run row and one count.
- * The bar has the approved share, the rejected share, and the open rest.
- * When the run has a result, it is a button that shows the result.
- */
-function RunProgress({ model, onShowResult, className }: RunProgressProps) {
-  const { label, shares } = getRunProgress(model);
-  const bar = shares && (
-    <span className={barBox}>
-      <ReviewBar shares={shares} render={<span />} />
-    </span>
-  );
-  if (onShowResult) {
-    // The tooltip shows on hover and focus, but it is not a description, so
-    // the name says what the button does.
-    const name = shares ? `Show result: ${label} (${shares.label})` : `Show result: ${label}`;
+  if (!onShowResult) {
     return (
-      <Hint label="Show result">
-        <Button
-          $gap="lg"
-          aria-label={name}
-          onClick={onShowResult}
-          className={cx("review-run-progress flex-none", className)}
-        >
-          {bar}
-          <ButtonLabel className="tabular-nums">{label}</ButtonLabel>
-        </Button>
-      </Hint>
+      <div role="status" className="flex items-center gap-3 px-2">
+        {content}
+      </div>
     );
   }
   return (
-    // The text frame starts its text where the label of a button starts, so
-    // the count does not move when the progress becomes a button.
-    <TextFrame
-      $p={2}
-      className={cx(
-        "review-run-progress flex flex-none items-center gap-3 font-medium tabular-nums",
-        className,
-      )}
-    >
-      {bar}
-      <span>{label}</span>
-    </TextFrame>
+    <Hint label="Show the result">
+      {/* A tooltip is no description, so the name says what the button does. */}
+      <Button
+        aria-label={`Show the result: ${words}${shares ? ` (${shares.label})` : ""}`}
+        onClick={onShowResult}
+        className="gap-3"
+      >
+        {content}
+      </Button>
+    </Hint>
   );
 }
 
-interface StatusLinkProps {
-  /** The open alerts. */
-  count: number;
-}
-
-/** The way to the alerts, with the count that the Status link of the list pages has. */
-function StatusLink({ count }: StatusLinkProps) {
+/** The way to the open alerts of the service. */
+function AlertsLink() {
+  const { facts } = useAppSession();
+  if (!facts.alertCount) return null;
   return (
-    <Button $ink={70} render={<Link to="/status" />}>
+    <Button render={<Link to="/status" />}>
       <ButtonLabel>Status</ButtonLabel>
-      {/* A count of 0 shows nothing, as in the nav of the list pages. */}
-      {count > 0 && (
-        <ButtonSlot $kind="badge" $layer="danger" aria-label={formatCount(count, "open alert")}>
-          {formatCount(count)}
-        </ButtonSlot>
-      )}
+      <ButtonSlot $kind="box">
+        <CountBadge
+          count={facts.alertCount}
+          danger
+          label={formatCount(facts.alertCount, "open alert")}
+        />
+      </ButtonSlot>
     </Button>
   );
 }
 
 export interface RunHeaderProps {
-  /** The run model of the first response. */
   model: ReviewModel;
-  /** The screenshot stepper of a wide window. A narrow window has it above the panel. */
-  stepper: ReactNode;
-  /** Shows the result of the run. Null while the run has no result. */
-  onShowResult?: (() => void) | null;
+  /** Shows the result again. Null while a change is left to review. */
+  onShowResult: (() => void) | null;
 }
 
-/**
- * The header of the review page: the way back, the run, the screenshot on the
- * stage, why the run closed, the count of loose comparison settings, the
- * progress of the review, the alerts, and the account.
- */
-export function RunHeader({ model, stepper, onShowResult }: RunHeaderProps) {
-  const { facts, signingOut, signOutError, signOut } = useAppSession();
-  const closed = getClosedWords(model.run);
+export function RunHeader({ model, onShowResult }: RunHeaderProps) {
+  const { setOpen } = useShortcuts();
   const loose = model.run.comparisonSettings?.loose ?? 0;
   return (
-    <ShellHeader
-      $height="sm"
-      $border={false}
-      start={
-        <ShellHeaderStart $shrink>
-          <QueueButton />
-          <RunCrumb model={model} />
-        </ShellHeaderStart>
-      }
-      center={
-        <ShellHeaderCenter $shrink className="@max-3xl/shell:hidden">
-          {stepper}
-        </ShellHeaderCenter>
-      }
-      end={
-        <ShellHeaderEnd>
-          {closed && (
-            <Text className={cx(secondary, "review-run-closed whitespace-nowrap")}>{closed}</Text>
-          )}
+    <ShellHeader $p={2}>
+      <ShellStart $shrink>
+        <div className="flex min-w-0 items-center gap-1">
+          <Hint label="Back to the Queue">
+            <Button aria-label="Queue" render={<Link to="/" />}>
+              <ButtonSlot>
+                <ArrowLeft />
+              </ButtonSlot>
+            </Button>
+          </Hint>
+          <RunName model={model} />
+        </div>
+      </ShellStart>
+      <ShellEnd>
+        <div className="flex items-center gap-1">
           {loose > 0 && (
-            <Text className={cx(secondary, "whitespace-nowrap")}>
+            <Text $text="warning" className="px-2 whitespace-nowrap @max-3xl/shell:hidden">
               {formatCount(loose, "capture with loose settings", "captures with loose settings")}
             </Text>
           )}
-          {/* The count stays on one line, also when the header measures how
-              narrow it can be. */}
-          <RunProgress model={model} onShowResult={onShowResult} className="whitespace-nowrap" />
-          {facts.alertCount != null && <StatusLink count={facts.alertCount} />}
-          {/* The page binds keys, so its account menu always shows, with the
-              keyboard switch and the list of the keys. */}
-          <UserMenu
-            login={facts.login}
-            preview={facts.preview}
-            signingOut={signingOut}
-            error={signOutError}
-            onSignOut={facts.signedIn ? () => void signOut() : undefined}
-          >
-            <ShortcutControls />
-          </UserMenu>
-        </ShellHeaderEnd>
-      }
-    />
+          <RunProgress model={model} onShowResult={onShowResult} />
+          <AlertsLink />
+          <IconButton
+            label="Keyboard shortcuts"
+            icon={<Keyboard />}
+            onClick={() => setOpen(true)}
+            className="@max-3xl/shell:hidden"
+          />
+          <SessionMenu>
+            <MenuItem icon={<Keyboard />} onClick={() => setOpen(true)}>
+              Keyboard shortcuts
+            </MenuItem>
+            <MenuSeparator />
+          </SessionMenu>
+        </div>
+      </ShellEnd>
+    </ShellHeader>
   );
 }

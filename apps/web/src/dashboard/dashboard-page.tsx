@@ -2,10 +2,10 @@ import { getRouteApi, useRouter, useRouterState } from "@tanstack/react-router";
 import { CloudOffIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { useAccessDenied, useSessionFacts } from "../app-session.tsx";
-import { Text } from "../components/ariakit/components/text.ariakit.react.tsx";
-import { ErrorBand, ErrorBandButton } from "../components/kit/error-band.tsx";
-import { PageMain } from "../components/kit/shell.tsx";
-import { tertiary } from "../components/kit/tokens.ts";
+import { Notice } from "../components/kit/notice.tsx";
+import { PageMain, PageTitle } from "../components/kit/shell.tsx";
+import { Button } from "../components/ui/button.tsx";
+import { Text } from "../components/ui/text.tsx";
 import {
   isRunListReadInFlight,
   rememberRunList,
@@ -18,15 +18,12 @@ const runsRoute = getRouteApi("/_app/_runs");
 
 /** The name and the shape of a run list page while it has no run list. */
 export interface DashboardShape {
-  /** The name of the page, as its hidden `h1`. */
+  /** The name of the page. */
   heading: string;
   /** The part above the list, with each control off: the toolbar of History. */
   header?: ReactNode;
-  /**
-   * The shape of the list. It is still under the band of a failed read,
-   * because nothing loads then.
-   */
-  shape(still: boolean): ReactNode;
+  /** The shape of the list. */
+  shape: ReactNode;
 }
 
 export interface DashboardPageProps extends DashboardShape {
@@ -81,17 +78,16 @@ function useRunListRefresh(refresh: () => void, enabled: boolean, busy: boolean)
   }, [enabled, interval]);
 }
 
-/** `list of 4 min ago`: the age of a list that a failed refresh kept. */
+/** `4 min ago`: the age of a list that a failed refresh kept. */
 function listAge(readAt: number) {
   const minutes = Math.floor((Date.now() - readAt) / 60_000);
-  if (minutes < 1) return "list of less than 1 min ago";
-  if (minutes < 60) return `list of ${minutes} min ago`;
+  if (minutes < 1) return "less than 1 min ago";
+  if (minutes < 60) return `${minutes} min ago`;
   const hours = Math.floor(minutes / 60);
-  return `list of ${hours} h ago`;
+  return `${hours} h ago`;
 }
 
-// The blocks of a page are six steps apart.
-const pageStack = "grid min-w-0 gap-6";
+const pageStack = "grid min-w-0 gap-8";
 
 // The page while the first read of the run list runs: the shape of the list,
 // in a region that says that it is busy.
@@ -100,13 +96,15 @@ function RunsLoading({ header, shape }: Omit<DashboardShape, "heading">) {
     <div className={pageStack}>
       {header}
       <div aria-busy="true" aria-label="Loading runs" className={pageStack}>
-        {shape(false)}
+        {shape}
       </div>
     </div>
   );
 }
 
-interface LoadFailureProps extends Omit<DashboardShape, "heading"> {
+interface LoadFailureProps {
+  /** The name of the page. */
+  heading: string;
   /** The sentence of the cause. */
   cause: string;
   /** The reference of the failed request. */
@@ -115,35 +113,26 @@ interface LoadFailureProps extends Omit<DashboardShape, "heading"> {
   onRetry(): void;
 }
 
-// The first read failed, so the page has no list. The list keeps its shape
-// under the band: a still skeleton, because nothing loads while the error
-// shows.
-function LoadFailure({ header, shape, cause, reference, onRetry }: LoadFailureProps) {
+/** The first read failed, so the page has nothing to show but the cause. */
+function LoadFailure({ heading, cause, reference, onRetry }: LoadFailureProps) {
   const reading = useRouterState({ select: (state) => state.isLoading });
-  const failure = (
-    <div className="grid min-w-0 gap-2">
-      <ErrorBand
-        icon={CloudOffIcon}
-        title="Could not load runs"
-        detail={cause}
-        errorId={reference}
-        action={
-          <ErrorBandButton busy={reading} onClick={onRetry}>
-            Try again
-          </ErrorBandButton>
-        }
-      />
-      {shape(true)}
-    </div>
-  );
-  if (!header) {
-    return failure;
-  }
   return (
-    <div className={pageStack}>
-      {header}
-      {failure}
-    </div>
+    <>
+      <PageTitle>{heading}</PageTitle>
+      <Notice
+        tone="danger"
+        icon={CloudOffIcon}
+        title="The runs did not load"
+        reference={reference}
+        action={
+          <Button $layer="danger" disabled={reading} accessibleWhenDisabled onClick={onRetry}>
+            {reading ? "Trying again…" : "Try again"}
+          </Button>
+        }
+      >
+        {cause}
+      </Notice>
+    </>
   );
 }
 
@@ -200,11 +189,10 @@ function DashboardFrame({ heading, header, shape, result, children }: DashboardF
     result?.status === "forbidden" ? result.message : undefined,
   );
   return (
-    <PageMain heading={heading}>
+    <PageMain>
       {result?.status === "error" && (
         <LoadFailure
-          header={header}
-          shape={shape}
+          heading={heading}
           cause={result.cause ?? result.message}
           reference={result.reference}
           onRetry={tryAgain}
@@ -218,22 +206,28 @@ function DashboardFrame({ heading, header, shape, result, children }: DashboardF
       {result?.status === "ready" && (
         <>
           {result.list.preview && (
-            <Text render={<p />} className={`text-xs ${tertiary}`}>
-              Preview fixtures · GitHub login is disabled
+            <Text render={<p />} $ink={60}>
+              Sample data. GitHub sign-in is off in the preview.
             </Text>
           )}
           {result.refreshFailure && (
-            <ErrorBand
+            <Notice
               tone="warning"
-              // The list is still on screen, so the band waits its turn.
-              role="status"
               icon={CloudOffIcon}
-              title="Could not refresh runs"
-              detail={`${listAge(result.readAt)} · ${result.refreshFailure}`}
-              action={<ErrorBandButton onClick={tryAgain}>Try again</ErrorBandButton>}
-            />
+              title={
+                <>
+                  This is the list of{" "}
+                  {/* The age grows with each failed read, and a screen reader
+                      says the notice only when it shows. */}
+                  <span aria-live="off">{listAge(result.readAt)}</span>
+                </>
+              }
+              action={<Button onClick={tryAgain}>Try again</Button>}
+            >
+              {result.refreshFailure}
+            </Notice>
           )}
-          <div ref={content} tabIndex={-1} className="min-w-0 outline-none">
+          <div ref={content} tabIndex={-1} className="grid min-w-0 gap-8 outline-none">
             {children(result.list)}
           </div>
         </>
@@ -296,9 +290,9 @@ export function DashboardPage(props: DashboardPageProps) {
  * The page while the first read of the run list runs, for the pending state
  * of the route of the run list.
  */
-export function DashboardPending({ heading, header, shape }: DashboardShape) {
+export function DashboardPending({ header, shape }: DashboardShape) {
   return (
-    <PageMain heading={heading}>
+    <PageMain>
       <RunsLoading header={header} shape={shape} />
     </PageMain>
   );

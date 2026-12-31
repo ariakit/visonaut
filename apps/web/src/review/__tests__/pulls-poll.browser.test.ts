@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { Page, Route } from "@playwright/test";
 import { compactReviewModel } from "../compact-model.ts";
 import { fixtureModel } from "./fixture-model.ts";
+import { openPopover } from "./popover.ts";
 
 const fixture = "/src/review/__tests__/route-fixture.html";
 const entryWithoutCheck = `${fixture}?entry=${encodeURIComponent("/pulls/7")}`;
@@ -81,10 +82,8 @@ async function serve(page: Page, first: Answer) {
 async function readAfterWait(page: Page, lookup: { queries(): string[] }, count: number) {
   await page.clock.fastForward(15 * second);
   await expect.poll(() => lookup.queries().length).toBe(count);
-  await expect(page.getByRole("button", { name: "Check again" })).not.toHaveAttribute(
-    "aria-busy",
-    "true",
-  );
+  // The button says "Checking…" while a read runs.
+  await expect(page.getByRole("button", { name: "Check again" })).toBeEnabled();
 }
 
 function checkQuery(check: string) {
@@ -92,7 +91,7 @@ function checkQuery(check: string) {
 }
 
 function steps(page: Page) {
-  return page.getByRole("list", { name: "Steps" });
+  return page.getByRole("list", { name: "Steps to the review" });
 }
 
 test("a link with no check ID looks up each fourth read, and the reads between ask for the named check", async ({
@@ -119,9 +118,7 @@ test("the first read asks for the facts of the header, and a poll does not", asy
   await readAfterWait(page, lookup, 3);
   // The polls keep the count that the first read gave.
   await expect(header.getByRole("link", { name: "Status 2 open alerts" })).toBeVisible();
-  await expect(header.getByRole("button", { name: "Account menu" })).toContainText(
-    "@octo-maintainer",
-  );
+  await expect(header.getByRole("button", { name: "Account menu, octo-maintainer" })).toBeVisible();
   expect(lookup.headerFlags()).toEqual(["1", null, null]);
 });
 
@@ -267,11 +264,13 @@ test("a check that is not found shows the GitHub link of the repository that the
   );
   await page.goto(entryWithCheck);
   await expect(page.getByRole("main")).toContainText("This check was not found.");
-  await expect(page.getByRole("link", { name: "GitHub", exact: true })).toHaveAttribute(
-    "href",
-    "https://github.com/ariakit/ariakit/pull/7",
-  );
   await expect(
-    page.getByRole("banner").getByRole("link", { name: "ariakit/ariakit" }),
-  ).toBeVisible();
+    page.getByRole("main").getByRole("link", { name: "Pull request", exact: true }),
+  ).toHaveAttribute("href", "https://github.com/ariakit/ariakit/pull/7");
+  // The header has the repository too, in the account menu.
+  await openPopover(page.getByRole("button", { name: /^Account menu/ }));
+  await expect(page.getByRole("menuitem", { name: "ariakit/ariakit" })).toHaveAttribute(
+    "href",
+    "https://github.com/ariakit/ariakit",
+  );
 });

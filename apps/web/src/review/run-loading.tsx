@@ -1,142 +1,105 @@
-// The review page before its run is here, as the lab has it (the pick
-// "Destination skeleton"): the real header, and one block with the size of
-// each part that loads. No spinner and no sentence.
-
-import { cx } from "clava";
-import { Frame } from "../components/ariakit/components/frame.ariakit.react.tsx";
-import { Heading, HeadingLevel } from "../components/ariakit/components/heading.ariakit.react.tsx";
+import { Link } from "@tanstack/react-router";
+import { ArrowLeft } from "lucide-react";
+import { SessionMenu } from "../components/kit/shell.tsx";
+import { Button, ButtonSlot } from "../components/ui/button.tsx";
+import { Layer } from "../components/ui/layer.tsx";
 import {
   Shell,
+  ShellEnd,
+  ShellFull,
   ShellHeader,
-  ShellHeaderCenter,
-  ShellHeaderStart,
   ShellMain,
   ShellMainBody,
-  ShellSidebar,
-} from "../components/ariakit/components/shell.ariakit.react.tsx";
-import { ScreenshotListSkeleton } from "../components/kit/list/screenshot-list.tsx";
-import { besideList, PanelSheet, Skeleton, Well } from "../components/kit/surfaces.tsx";
-import { shellRadius } from "../components/kit/tokens.ts";
-import { QueueButton } from "./run-header.tsx";
+  ShellStart,
+} from "../components/ui/shell.tsx";
+import { Skeleton, SkeletonBox, SkeletonLine } from "../components/ui/skeleton.tsx";
 
-// The heights of the controls of the page: the variant control and the
-// stepper of a narrow window, `Details`, and a row of the bar.
-const navHeight = "h-[calc(1lh+--spacing(5))]";
-// The stepper of a narrow window is lower than the variant control.
-const stepperHeight = "h-[calc(1lh+--spacing(4))]";
-const buttonHeight = "h-[calc(1lh+--spacing(4)+2px)]";
-
-// The row above the panel, with the stepper of a narrow window. The row stays
-// in the grid at each width, so the panel keeps its place in the second row.
-function StepperShape() {
-  return (
-    <div className={cx("mb-2 grid min-w-0 @3xl/shell:mb-0", besideList)}>
-      <Skeleton className={cx(stepperHeight, "w-full @3xl/shell:hidden")} />
-    </div>
-  );
-}
-
-// The variant row before its screenshot is here: the variant control, one
-// mark for each variant of a normal screenshot, and `Details`. It is a frame
-// in the panel, as on the page.
-function VariantRowShape() {
-  return (
-    <Frame $p={2} className="flex flex-none flex-wrap items-center gap-x-3 gap-y-2">
-      <div className="flex min-w-[min(100%,27.5em)] flex-1 items-center gap-3">
-        <Skeleton className={cx(navHeight, "w-60 max-w-full")} />
-        <div className="flex items-center gap-2 @max-[44rem]/shell:hidden">
-          {[0, 1, 2, 3, 4, 5].map((index) => (
-            <Skeleton key={index} soft $rounded="full" className="size-3.5" />
-          ))}
-        </div>
-      </div>
-      <Skeleton $rounded="md" className={cx(buttonHeight, "ms-auto w-24")} />
-    </Frame>
-  );
-}
-
-// The stage before its image is here: the well with the median image box,
-// 416 by 170, in the room of the panel.
-function StageShape() {
-  return (
-    <Frame $p={2} className="flex min-h-0 flex-1 flex-col gap-2 pt-0">
-      <Well className="grid min-h-80 min-w-0 flex-1 place-items-center">
-        <Skeleton soft $rounded="none" className="aspect-[416/170] w-full max-w-[416px]" />
-      </Well>
-    </Frame>
-  );
-}
-
-// The bar before its controls are here: the bottom row of the panel, with
-// the height of the bar in one, two, and three rows of buttons, with the gap
-// of a row between them. The rows change at the widths where the bar wraps.
-function BarShape() {
-  return (
-    <Frame $p={2} className="@container flex-none pt-0">
-      <Skeleton
-        soft
-        $rounded="xl"
-        className={cx(
-          "h-[calc(1lh+--spacing(4))]",
-          "@max-[57rem]:h-[calc(2lh+--spacing(10))]",
-          "@max-[24.75rem]:h-[calc(3lh+--spacing(15))]",
-        )}
-      />
-    </Frame>
-  );
-}
+const rows = [0, 1, 2, 3];
 
 /**
- * The review page while the first read of its run runs. The header has the
- * way back to the Queue, so the person can leave before the run is here.
- * @example
- * pendingComponent: () => <RunLoading />
+ * The rows of each style of the list. The server does not know the style, so
+ * it sends all of them, and the `rows-*` variants show one before the first
+ * paint.
  */
+function RowShapes() {
+  return (
+    <>
+      <div className="grid gap-4 p-4 rows-gallery:hidden rows-names:hidden">
+        {rows.map((row) => (
+          <div key={row} className="flex items-center gap-3">
+            <SkeletonBox className="aspect-3/2 w-20 rounded-md" />
+            <div className="grid flex-1 gap-1">
+              <SkeletonLine className="w-3/4" />
+              <SkeletonLine className="w-1/2" />
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="hidden gap-6 overflow-clip p-4 rows-gallery:grid">
+        {rows.map((row) => (
+          <div key={row} className="grid gap-2">
+            <SkeletonBox className="aspect-3/2 w-full rounded-md" />
+            <SkeletonLine className="w-1/2" />
+          </div>
+        ))}
+      </div>
+      <div className="hidden gap-4 p-4 rows-names:grid">
+        {[...rows, 4, 5, 6].map((row) => (
+          <SkeletonLine key={row} className="w-2/3" />
+        ))}
+      </div>
+    </>
+  );
+}
+
+/** The shape of the review page before the run loads. */
 export function RunLoading() {
   return (
-    <HeadingLevel level={1}>
-      <Shell className="review-workspace text-sm" $layer="canvas" $rounded={shellRadius}>
-        <ShellHeader
-          $height="sm"
-          $border={false}
-          start={
-            <ShellHeaderStart $shrink>
-              <QueueButton />
-              <Skeleton className="ms-2 h-3.5 w-64 @max-3xl/shell:w-20" />
-            </ShellHeaderStart>
-          }
-          center={
-            <ShellHeaderCenter $shrink className="@max-3xl/shell:hidden">
-              <Skeleton className="h-3.5 w-[min(36em,36cqi)]" />
-            </ShellHeaderCenter>
-          }
-        />
-        <ShellSidebar
-          $show="5xl"
-          $from="main"
-          $width="lg"
-          $border={false}
-          render={<nav />}
-          aria-label="Screenshots"
-        >
-          <ScreenshotListSkeleton />
-        </ShellSidebar>
-        <ShellMain $maxWidth="100%" $p={2}>
-          <ShellMainBody
-            aria-busy="true"
-            aria-label="Loading run"
-            className="grid-rows-[auto_minmax(0,1fr)] content-stretch"
-          >
-            <Heading className="sr-only">Review</Heading>
-            <StepperShape />
-            <PanelSheet className={besideList}>
-              <VariantRowShape />
-              <StageShape />
-              <BarShape />
-            </PanelSheet>
-          </ShellMainBody>
-        </ShellMain>
-      </Shell>
-    </HeadingLevel>
+    <Shell>
+      <ShellHeader $p={2}>
+        <ShellStart $shrink>
+          <Button aria-label="Queue" render={<Link to="/" />}>
+            <ButtonSlot>
+              <ArrowLeft />
+            </ButtonSlot>
+          </Button>
+          <SkeletonLine className="w-64" />
+        </ShellStart>
+        <ShellEnd>
+          <SessionMenu />
+        </ShellEnd>
+      </ShellHeader>
+      <ShellMain $size="auto" $p="none" $py="none" $maxWidth="100%" aria-busy="true">
+        <ShellMainBody>
+          <ShellFull>
+            <h1 className="sr-only">Loading the run</h1>
+            {/* The size of the review page, with its 1px for the line of the
+                header, so the page has no scrollbar before the run loads. */}
+            <Skeleton className="flex h-[calc(100dvh-var(--shell-header-height)-1px)]">
+              <div className="flex w-88 flex-none flex-col border-e border-(--ak-edge) list-closed:hidden max-lg:hidden">
+                <div className="flex min-h-16 items-center border-b border-(--ak-edge) px-2">
+                  <SkeletonBox className="h-9 w-full rounded-lg" />
+                </div>
+                <RowShapes />
+              </div>
+              <div className="flex min-w-0 flex-1 flex-col">
+                <div className="flex min-h-16 flex-none items-center gap-4 border-b border-(--ak-edge) px-4 max-lg:min-h-26">
+                  <SkeletonLine className="w-40" />
+                  <SkeletonBox className="ms-auto h-8 w-80 max-w-1/2 rounded-lg" />
+                </div>
+                <Layer $darken={1.5} className="flex-1" />
+                {/* A narrow page has the pictures under the stage, and more
+                    rows in its bar. */}
+                <div className="h-33 flex-none border-t border-(--ak-edge) lg:hidden" />
+                <div className="flex h-14 flex-none items-center justify-between border-t border-(--ak-edge) px-4 max-lg:h-26 max-sm:h-34">
+                  <SkeletonBox className="h-8 w-64 rounded-lg" />
+                  <SkeletonBox className="h-8 w-44 rounded-lg" />
+                </div>
+              </div>
+            </Skeleton>
+          </ShellFull>
+        </ShellMainBody>
+      </ShellMain>
+    </Shell>
   );
 }

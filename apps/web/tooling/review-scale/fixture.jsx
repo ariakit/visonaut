@@ -5,7 +5,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { createRoot } from "react-dom/client";
-import "../../src/styles.css";
+import "./fixture.css";
 import { ReviewWorkspace } from "../../src/review/review-workspace.tsx";
 
 // Two animation frames mark a paint opportunity, not a physical display time.
@@ -58,7 +58,7 @@ const observer = new MutationObserver(() => {
     });
   }
   if (!imageSeen && document.querySelector('[data-evidence="ready"]')) {
-    const candidate = document.querySelector('img[alt="New image"]');
+    const candidate = document.querySelector('img[alt^="Current: "]');
     if (!candidate?.complete) return;
     if (candidate.naturalWidth !== 1280) return;
     imageSeen = true;
@@ -106,12 +106,11 @@ window.scaleFixture = {
       throw new Error("Review workspace is missing.");
     }
     workspace.focus();
-    // The stepper of the variant control names the selected variant and its
-    // place, for example `Variant: Solid. Needs review. 2 of 7`. The marks do
-    // not name it for a screenshot with more than 8 variants.
+    // The link of the selected variant has its name, for example
+    // `Chromium, Light. Needs review`.
     const selectedVariant = () =>
       document
-        .querySelector('[role="combobox"][aria-label^="Variant: "]')
+        .querySelector('[role="toolbar"][aria-label="Variants"] [aria-current="true"]')
         ?.getAttribute("aria-label");
     const previous = selectedVariant();
     if (!previous) throw new Error("A selected variant is required before navigation.");

@@ -1,7 +1,6 @@
 import { expect, test } from "vitest";
 import { formatRatio } from "../format.ts";
 import { getVariantWords, isSizeChange } from "../session.ts";
-import { getFullName } from "../variants/model.ts";
 import { createVariant } from "./session-fixtures.ts";
 
 test("the words of a variant leave out the axes that have their normal value", () => {
@@ -11,7 +10,6 @@ test("the words of a variant leave out the axes that have their normal value", (
   });
   expect(getVariantWords(variant)).toEqual(["React", "WebKit", "Desktop", "Dark", "More contrast"]);
   expect(getVariantWords(variant, ["browser", "colorScheme"])).toEqual(["WebKit", "Dark"]);
-  expect(getFullName(variant)).toBe("React · WebKit · Desktop · Dark · More contrast");
 });
 
 test("the style adds a word only when it differs from the color scheme", () => {

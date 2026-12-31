@@ -1,19 +1,14 @@
 import { cx } from "clava";
 import { ImageOff } from "lucide-react";
 import { useCallback, useState } from "react";
-import { Frame } from "../../ariakit/components/frame.ariakit.react.tsx";
-import { Text } from "../../ariakit/components/text.ariakit.react.tsx";
-import type { SessionItem } from "../session.ts";
+import { Layer } from "../../ui/layer.tsx";
+import { SkeletonBox } from "../../ui/skeleton.tsx";
+import { Text } from "../../ui/text.tsx";
 import { useRegions } from "../regions.ts";
-import { StatusPill } from "../status.tsx";
-import { Skeleton } from "../surfaces.tsx";
+import type { SessionItem } from "../session.ts";
 import { iconStroke } from "../tokens.ts";
-import { getItemKind } from "./model.ts";
 import { getSubject, getThumbViews } from "./thumb.ts";
 import type { ThumbView } from "./thumb.ts";
-
-/** The box of a row picture: 6em by 4em, the height of the three text lines. */
-export const thumbBox = "aspect-3/2 w-24 flex-none self-center";
 
 interface LoadState {
   /** The variant that the state belongs to. Another variant starts again. */
@@ -26,22 +21,24 @@ interface LoadState {
 
 export interface ThumbProps {
   item: SessionItem;
+  /** Shows the whole picture, and not a crop around the change. */
+  whole?: boolean;
+  className?: string;
 }
 
 /**
- * The picture of a row: a crop of the stored current image around the
- * largest changed region, with the stored mask over it. It tries the views of
- * the row in order, so a current image that does not load falls back to the
+ * The picture of a screenshot: a crop around the largest changed region, with
+ * the mask over it. A current image that does not load falls back to the
  * baseline, and then to a mark. The box never changes its size.
  */
-export function Thumb({ item }: ThumbProps) {
+export function Thumb({ item, whole, className }: ThumbProps) {
   const subject = getSubject(item);
   const subjectId = subject?.id ?? "";
   const regions = useRegions(subject);
   // The crop needs the regions of the mask. Until the browser has read them,
   // the box waits, so the picture does not move after it shows.
   const waitsForRegions = subject?.kind === "changed" && !!subject.diff && regions == null;
-  const views = waitsForRegions ? [] : getThumbViews(subject, regions);
+  const views = waitsForRegions ? [] : getThumbViews(subject, whole ? [] : regions);
   const [state, setState] = useState<LoadState>({ subject: subjectId, failed: 0, loaded: null });
   const load =
     state.subject === subjectId ? state : { subject: subjectId, failed: 0, loaded: null };
@@ -74,18 +71,18 @@ export function Thumb({ item }: ThumbProps) {
   );
 
   const [picture, mask] = view?.layers ?? [];
-  const kind = getItemKind(item);
   const place = "absolute h-auto max-w-none";
   return (
-    <Frame
+    <Layer
       aria-hidden
-      $darken
-      $border
-      $rounded="md"
-      className={cx("relative overflow-clip", thumbBox)}
+      $darken={2}
+      className={cx(
+        "relative aspect-3/2 self-center overflow-clip rounded-md inset-ring inset-ring-(--ak-edge)",
+        className,
+      )}
     >
       {(waitsForRegions || (picture && !loaded)) && (
-        <Skeleton $rounded="none" className="absolute inset-0" />
+        <SkeletonBox className="absolute inset-0 rounded-none" />
       )}
       {picture && (
         <img
@@ -95,7 +92,6 @@ export function Thumb({ item }: ThumbProps) {
           width={picture.image.width}
           height={picture.image.height}
           alt=""
-          loading="lazy"
           decoding="async"
           draggable={false}
           onLoad={() => settle(true)}
@@ -114,24 +110,18 @@ export function Thumb({ item }: ThumbProps) {
           width={mask.image.width}
           height={mask.image.height}
           alt=""
-          loading="lazy"
           decoding="async"
           draggable={false}
           style={mask.crop}
-          className={place}
+          data-state="faded"
+          className={cx(place, "data-[state=faded]:opacity-50")}
         />
       )}
       {!picture && !waitsForRegions && (
-        <Text className="absolute inset-0 grid place-items-center ak-ink-40">
+        <Text $ink={40} className="absolute inset-0 grid place-items-center">
           <ImageOff strokeWidth={iconStroke} className="size-[1.25em]" />
         </Text>
       )}
-      {kind && (
-        // A badge is positioned by its recipe, so the corner is a wrapper.
-        <span className="absolute end-1 bottom-1 flex">
-          <StatusPill status={kind} compact />
-        </span>
-      )}
-    </Frame>
+    </Layer>
   );
 }

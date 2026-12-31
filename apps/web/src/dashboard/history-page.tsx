@@ -1,11 +1,14 @@
 import { Camera, SearchX } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { DashboardRun } from "../api/dashboard.ts";
-import { Button, ButtonLabel } from "../components/ariakit/components/button.ariakit.react.tsx";
 import { formatCount } from "../components/kit/format.ts";
-import { EmptyState } from "../components/kit/surfaces.tsx";
+import { EmptyState } from "../components/kit/notice.tsx";
+import { RunTableSkeleton } from "../components/kit/run-row.tsx";
+import { PageTitle } from "../components/kit/shell.tsx";
+import { Button } from "../components/ui/button.tsx";
+import { HeadingLevel } from "../components/ui/heading.tsx";
 import type { DashboardShape } from "./dashboard-page.tsx";
-import { Ledger, LedgerSkeleton } from "./history-ledger.tsx";
+import { Ledger } from "./history-ledger.tsx";
 import {
   buildLedger,
   getResultOptions,
@@ -16,17 +19,23 @@ import {
 import type { HistorySearch } from "./history-search.ts";
 import { HistoryToolbar } from "./history-toolbar.tsx";
 
-// The blocks of the page are six steps apart.
-const pageStack = "grid min-w-0 gap-6";
+// The toolbar belongs to the list, so they are close.
+const listStack = "grid min-w-0 gap-4";
 
 // The toolbar of a page with no runs: each control is off.
 const idleToolbar = <HistoryToolbar query="" result="all" sort="newest" />;
+const title = <PageTitle>History</PageTitle>;
 
 /** The name and the shape of History while it has no run list. */
 export const historyShape: DashboardShape = {
   heading: "History",
-  header: idleToolbar,
-  shape: (still) => <LedgerSkeleton still={still} />,
+  header: (
+    <>
+      {title}
+      {idleToolbar}
+    </>
+  ),
+  shape: <RunTableSkeleton rows={8} />,
 };
 
 export interface HistoryProps {
@@ -38,10 +47,7 @@ export interface HistoryProps {
   onSearchChange(search: HistorySearch): void;
 }
 
-/**
- * History: the toolbar, then the day ledger. The page scrolls as a normal
- * page and binds no key.
- */
+/** History: the search and the filter, then the runs. */
 export function History({ runs, search, onSearchChange }: HistoryProps) {
   const searchRef = useRef<HTMLInputElement>(null);
   const query = search.q ?? "";
@@ -72,12 +78,14 @@ export function History({ runs, search, onSearchChange }: HistoryProps) {
   const days = useMemo(() => buildLedger(matches, sort), [matches, sort]);
   if (!runs.length) {
     return (
-      <div className={pageStack}>
-        {idleToolbar}
-        <EmptyState icon={Camera} title="No runs yet">
-          Runs appear after the first capture
-        </EmptyState>
-      </div>
+      <>
+        {title}
+        <HeadingLevel>
+          <EmptyState icon={Camera} title="No runs yet">
+            Each capture of the CI shows here, with its result.
+          </EmptyState>
+        </HeadingLevel>
+      </>
     );
   }
   const setQuery = (value: string) => {
@@ -93,47 +101,51 @@ export function History({ runs, search, onSearchChange }: HistoryProps) {
   };
   const typed = text.trim();
   const filtered = typed !== "" || result !== "all";
-  const full = runs.length >= historyLimit;
-  const loaded = full
-    ? `Latest ${formatCount(historyLimit)} runs`
-    : formatCount(runs.length, "run");
-  const latest = full
-    ? `the latest ${formatCount(historyLimit)} runs`
-    : formatCount(runs.length, "run");
+  const latest =
+    runs.length >= historyLimit
+      ? `the latest ${formatCount(historyLimit)} runs`
+      : formatCount(runs.length, "run");
   return (
-    <div className={pageStack}>
-      <HistoryToolbar
-        searchRef={searchRef}
-        query={text}
-        onQueryChange={setQuery}
-        result={result}
-        resultOptions={options}
-        onResultChange={(next) =>
-          onSearchChange({ ...search, state: next === "all" ? undefined : next })
+    <>
+      <PageTitle
+        description={
+          filtered ? `${formatCount(matches.length)} of ${latest}` : latest.replace(/^t/, "T")
         }
-        sort={sort}
-        onSortChange={(next) =>
-          onSearchChange({ ...search, sort: next === "oldest" ? "oldest" : undefined })
-        }
-      />
-      {matches.length > 0 ? (
-        <Ledger
-          days={days}
-          // A filter for replaced runs shows the runs that the folds hold.
-          autoExpand={result === "superseded"}
-          footer={filtered ? `${formatCount(matches.length)} of ${latest}` : loaded}
-        />
-      ) : (
-        <EmptyState
-          icon={SearchX}
-          title={typed ? `No runs match "${typed}"` : "No runs match"}
-          action={
-            <Button $lightnessOffset onClick={reset}>
-              <ButtonLabel>{typed ? "Clear search" : "Clear filter"}</ButtonLabel>
-            </Button>
+      >
+        History
+      </PageTitle>
+      <div className={listStack}>
+        <HistoryToolbar
+          searchRef={searchRef}
+          query={text}
+          onQueryChange={setQuery}
+          result={result}
+          resultOptions={options}
+          onResultChange={(next) =>
+            onSearchChange({ ...search, state: next === "all" ? undefined : next })
+          }
+          sort={sort}
+          onSortChange={(next) =>
+            onSearchChange({ ...search, sort: next === "oldest" ? "oldest" : undefined })
           }
         />
-      )}
-    </div>
+        {matches.length > 0 ? (
+          // A filter for replaced runs shows the runs that the folds hold.
+          <Ledger days={days} autoExpand={result === "superseded"} />
+        ) : (
+          <HeadingLevel>
+            <EmptyState
+              icon={SearchX}
+              title={typed ? `No run matches “${typed}”` : "No run has this result"}
+              action={
+                <Button $lightnessPush onClick={reset}>
+                  {typed ? "Clear the search" : "Show all results"}
+                </Button>
+              }
+            />
+          </HeadingLevel>
+        )}
+      </div>
+    </>
   );
 }

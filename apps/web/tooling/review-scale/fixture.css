@@ -1,0 +1,3 @@
+@import "../../src/styles.css";
+/* Tailwind reads the classes of the root folder of Vite, which is this one. */
+@source "../../src";

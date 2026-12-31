@@ -147,3 +147,50 @@ export function isSizeChange({
   if (!reference || !candidate) return false;
   return reference.width !== candidate.width || reference.height !== candidate.height;
 }
+
+type VariantWithAxes = Pick<SessionVariant, "axes">;
+
+/** The variants of one screenshot that differ only in the color scheme. */
+export interface VariantRow<T> {
+  /** What they share, for example `Firefox`. */
+  label: string;
+  variants: T[];
+}
+
+/** True for an axis that tells two rows of the screenshot apart. */
+function namesRow(variants: readonly VariantWithAxes[], axis: VariantAxisName) {
+  if (axis === "browser") return true;
+  // The color scheme tells the variants of one row apart.
+  if (axis === "colorScheme") return false;
+  // The style repeats the color scheme for almost every screenshot.
+  if (axis === "style" && variants.every(({ axes }) => axes.style === axes.colorScheme)) {
+    return false;
+  }
+  return new Set(variants.map(({ axes }) => axes[axis])).size > 1;
+}
+
+/**
+ * The variants by what they share: one row for each browser, with light and
+ * then dark. The rows keep the order of their first variant. Null when the axes
+ * do not tell the variants apart, for example for names of another form.
+ */
+export function getVariantMatrix<T extends VariantWithAxes>(
+  variants: readonly T[],
+): VariantRow<T>[] | null {
+  const axes = variantAxisOrder.filter((axis) => namesRow(variants, axis));
+  const rows = new Map<string, VariantRow<T>>();
+  for (const variant of variants) {
+    const { colorScheme } = variant.axes;
+    const label = getVariantWords(variant, axes).join(" ");
+    const row = rows.get(label) ?? { label, variants: [] };
+    if (row.variants.some((entry) => entry.axes.colorScheme === colorScheme)) return null;
+    // Light comes first in each row, so the columns say the same thing.
+    if (colorScheme === "light") {
+      row.variants.unshift(variant);
+    } else {
+      row.variants.push(variant);
+    }
+    rows.set(label, row);
+  }
+  return [...rows.values()];
+}

@@ -8,13 +8,13 @@ import { useMemo } from "react";
 import type { CSSProperties, SyntheticEvent } from "react";
 import type { ReviewImage } from "../../../review/model.ts";
 import type { ImageEvidence } from "../../../review/use-evidence.ts";
-import { Badge, BadgeLabel } from "../../ariakit/components/badge.ariakit.react.tsx";
-import { Button } from "../../ariakit/components/button.ariakit.react.tsx";
-import { Frame } from "../../ariakit/components/frame.ariakit.react.tsx";
-import { Layer } from "../../ariakit/components/layer.ariakit.react.tsx";
-import { Text } from "../../ariakit/components/text.ariakit.react.tsx";
+import { Badge, BadgeLabel } from "../../ui/badge.tsx";
+import { Button } from "../../ui/button.tsx";
+import { Frame } from "../../ui/frame.tsx";
+import { Layer } from "../../ui/layer.tsx";
+import { Text } from "../../ui/text.tsx";
 import type { ChangedRegion } from "../session.ts";
-import { diffColor, imageMotion, tertiary } from "../tokens.ts";
+import { imageMotion } from "../tokens.ts";
 import type { Size } from "./geometry.ts";
 import { getMarkRects, isLargeMark, toShare } from "./marks.ts";
 import { describeSizeDelta } from "./model.ts";
@@ -334,7 +334,7 @@ export function RegionBoxes({
                 aria-current={current ? "true" : undefined}
                 $border={large ? false : current ? 3 : width}
                 $borderType={large ? undefined : "border"}
-                $edge={diffColor}
+                $edge="danger"
                 $edgeRaw
                 $rounded="sm"
                 $forceRounded
@@ -359,7 +359,7 @@ function Brackets() {
   return corners.map((corner) => (
     <Frame
       key={corner}
-      $edge={diffColor}
+      $edge="danger"
       $edgeRaw
       $rounded="none"
       $forceRounded
@@ -504,7 +504,7 @@ export function ImageLabel({ name, size, resize, raised, className }: ImageLabel
             its inline axis. */}
         <BadgeLabel className="min-w-0 overflow-x-clip text-ellipsis whitespace-nowrap">
           <span className="font-medium">{name}</span>
-          {dimensions && <span className={cx(tertiary, "ms-1.5 tabular-nums")}>{dimensions}</span>}
+          {dimensions && <span className="ms-1.5 tabular-nums ak-ink-60">{dimensions}</span>}
         </BadgeLabel>
       </Badge>
     );
@@ -517,7 +517,7 @@ export function ImageLabel({ name, size, resize, raised, className }: ImageLabel
       )}
     >
       <span className="font-medium">{name}</span>
-      {dimensions && <span className={cx(tertiary, "truncate tabular-nums")}>{dimensions}</span>}
+      {dimensions && <span className="truncate tabular-nums ak-ink-60">{dimensions}</span>}
     </Text>
   );
 }

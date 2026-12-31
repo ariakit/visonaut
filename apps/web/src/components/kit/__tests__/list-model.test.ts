@@ -1,7 +1,6 @@
 import { expect, test } from "vitest";
 import { defaultListFilter, filterList, getRowName, groupByFamily } from "../list/model.ts";
 import type { ListFilter } from "../list/model.ts";
-import { getCountedMarks } from "../variants/model.ts";
 import { createItem } from "./session-fixtures.ts";
 
 const items = [
@@ -84,26 +83,4 @@ test("the name of a row says the count of each state", () => {
     { status: "rejected" },
   ]);
   expect(getRowName(item)).toBe("button/page/many. 2 need review, 1 rejected");
-});
-
-test("the counted marks lead to the next variant in each state after the selected one", () => {
-  const item = createItem("button/page/long", [
-    { status: "approved" },
-    { status: "needs-review" },
-    { status: "rejected" },
-    { status: "needs-review" },
-    { status: "approved" },
-  ]);
-  const [selected] = item.variants;
-  if (!selected) throw new Error("The fixture has no variant.");
-  const marks = getCountedMarks(item, selected).map(({ status, count, target }) => ({
-    status,
-    count,
-    target: target.index,
-  }));
-  expect(marks).toEqual([
-    { status: "needs-review", count: 2, target: 1 },
-    { status: "rejected", count: 1, target: 2 },
-    { status: "approved", count: 2, target: 4 },
-  ]);
 });

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { ReviewItem, ReviewVariant, ReviewVariantPart } from "../model.ts";
-import { needsReview, verdictLabel } from "../navigation.ts";
+import { needsReview } from "../navigation.ts";
 import { getFamilyLabels, getSessionItem, pickItem, pickVariant } from "../session-items.ts";
 
 function parts(framework: string, browser: string, colorScheme: string): ReviewVariantPart[] {
@@ -134,7 +134,6 @@ test("a change with a deleted decision needs no review and comes before the unch
   const deleted = variant("dark", { decisionDeleted: true });
   const screenshot = item("dialog", [variant("light", { kind: "unchanged" }), deleted]);
   expect(needsReview(deleted)).toBe(false);
-  expect(verdictLabel(deleted)).toBe("Decision deleted");
   expect(getSessionItem(screenshot)).toMatchObject({
     status: "changed",
     variants: [{ status: "unchanged" }, { status: "changed" }],

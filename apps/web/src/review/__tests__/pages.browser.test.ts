@@ -58,7 +58,7 @@ async function signedIn(page: Page) {
 test("each dashboard page has its own path below the layout route", async ({ page }) => {
   await signedIn(page);
   await page.goto(entry("/"));
-  await expect(page.getByRole("heading", { name: "Queue", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "1 run to review", level: 1 })).toBeVisible();
   await expect(page.getByRole("link", { name: "Queue 1 run to review" })).toHaveAttribute(
     "aria-current",
     "page",
@@ -99,7 +99,7 @@ test("the header links to the page paths", async ({ page }) => {
 test("the old view parameter has no redirect and shows the Queue", async ({ page }) => {
   await signedIn(page);
   await page.goto(entry("/?view=history"));
-  await expect(page.getByRole("heading", { name: "Queue", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "1 run to review", level: 1 })).toBeVisible();
   await expect(page.getByRole("heading", { name: "History", level: 1 })).toHaveCount(0);
 });
 
@@ -109,7 +109,7 @@ test("the History search and filter come from the search parameters", async ({ p
   await expect(page.getByRole("searchbox", { name: "Search runs" })).toHaveValue("dialog");
   await expect(page.getByRole("combobox", { name: "Result" })).toHaveText("Passed");
   await expect(page.getByRole("main").getByRole("link")).toHaveCount(1);
-  await expect(page.getByRole("main").getByRole("link")).toContainText(["Dialog backdrop"]);
+  await expect(page.getByRole("main").getByRole("link")).toHaveText(["Dialog backdrop"]);
   // The search parameters do not take the current mark from the link.
   await expect(page.getByRole("link", { name: "History", exact: true })).toHaveAttribute(
     "aria-current",
@@ -170,7 +170,7 @@ test("the History filter shows a state of the URL that no loaded run has", async
   await page.goto(entry("/history?state=failed"));
   const filter = page.getByRole("combobox", { name: "Result" });
   await expect(filter).toHaveText("Failed");
-  await expect(page.getByRole("heading", { name: "No runs match" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "No run has this result" })).toBeVisible();
   // The state of the URL is an option while it is selected, with no run.
   await filter.click();
   await expect(page.getByRole("option")).toHaveText([
@@ -180,7 +180,7 @@ test("the History filter shows a state of the URL that no loaded run has", async
     "Passed2",
   ]);
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Clear filter" }).click();
+  await page.getByRole("button", { name: "Show all results" }).click();
   await expect(page.getByRole("main").getByRole("link")).toHaveCount(3);
   await expect(page.getByRole("searchbox", { name: "Search runs" })).toBeFocused();
   await filter.click();

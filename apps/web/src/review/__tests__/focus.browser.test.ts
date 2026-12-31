@@ -1,20 +1,10 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import type {} from "./fixture-api.ts";
-import { openPopover } from "./popover.ts";
+import { screenshotList, selectedVariant, variantLinks } from "./review-page.ts";
 
 async function ready(page: Page) {
   await expect(page.locator('[data-evidence="ready"]')).toBeVisible();
-}
-
-// The stepper of the variant control names the selected variant and its
-// state: `Variant: Solid. Needs review. 2 of 7`.
-function selected(page: Page) {
-  return page.getByRole("combobox", { name: /^Variant: / });
-}
-
-function marks(page: Page) {
-  return page.getByRole("toolbar", { name: "Variants", exact: true }).getByRole("link");
 }
 
 test.beforeEach(async ({ page }) => {
@@ -39,7 +29,7 @@ test("the first Tab stop is the skip link to the decision bar, not the page root
   expect(await page.evaluate(() => location.hash)).toBe("");
   // The keys of the page work from the bar.
   await page.keyboard.press("ArrowRight");
-  await expect(selected(page)).toHaveAccessibleName(/ 2 of 7$/);
+  await expect(selectedVariant(page)).toHaveAccessibleName(/^Solid\./);
 });
 
 test("each Tab stop up to the decision bar is a control", async ({ page }) => {
@@ -62,9 +52,9 @@ test("each Tab stop up to the decision bar is a control", async ({ page }) => {
   expect(stops).toEqual([]);
 });
 
-// #519: the 7 variant marks and the boxes of the changed regions were one Tab
+// #519: the 7 variants and the boxes of the changed regions were one Tab
 // stop each. Each group is one Tab stop now, and the arrow keys move inside.
-test("the variant marks and the region boxes are one Tab stop each", async ({ page }) => {
+test("the variants and the region boxes are one Tab stop each", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.evaluate(() => {
     const model = window.reviewFixture.model();
@@ -79,24 +69,23 @@ test("the variant marks and the region boxes are one Tab stop each", async ({ pa
   const boxes = page.getByRole("button", { name: /^Changed region / });
   await expect(boxes).toHaveCount(2);
   await page.getByRole("textbox", { name: "Outside search" }).focus();
-  const stops = { marks: 0, regions: 0, all: 0 };
+  const stops = { variants: 0, regions: 0 };
   for (let index = 0; index < 60; index += 1) {
     await page.keyboard.press("Tab");
     const stop = await page.evaluate(() => {
       const active = document.activeElement;
       return {
-        marks: active?.closest('[aria-label="Variants"]') != null,
+        variants: active?.closest('[aria-label="Variants"]') != null,
         regions: active?.getAttribute("aria-label")?.startsWith("Changed region ") === true,
         bar: active?.closest('[aria-label="Review actions"]') != null,
       };
     });
     if (stop.bar) break;
-    stops.all += 1;
-    if (stop.marks) stops.marks += 1;
+    if (stop.variants) stops.variants += 1;
     if (stop.regions) stops.regions += 1;
   }
   // Soft, so a failure names both counts.
-  expect.soft(stops.marks).toBe(1);
+  expect.soft(stops.variants).toBe(1);
   expect.soft(stops.regions).toBe(1);
   // The arrow keys move between the boxes, and do not change the variant.
   await boxes.first().focus();
@@ -109,7 +98,7 @@ test("the variant marks and the region boxes are one Tab stop each", async ({ pa
   await expect(boxes.nth(1)).toBeFocused();
   await page.keyboard.press("ArrowDown");
   await expect(boxes.nth(0)).toBeFocused();
-  await expect(selected(page)).toHaveAccessibleName(/ 1 of 7$/);
+  await expect(selectedVariant(page)).toHaveAccessibleName(/^React\./);
   // With one box, the arrow keys do not reach the keys of the page either.
   await page.evaluate(() => {
     const model = window.reviewFixture.model();
@@ -124,107 +113,101 @@ test("the variant marks and the region boxes are one Tab stop each", async ({ pa
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("ArrowDown");
   await expect(boxes.first()).toBeFocused();
-  await expect(selected(page)).toHaveAccessibleName(/ 1 of 7$/);
+  await expect(selectedVariant(page)).toHaveAccessibleName(/^React\./);
   await expect(page.getByRole("heading", { name: /Success dialog$/ }).first()).toBeVisible();
-  // The arrow keys on a mark select a variant, and the focus follows.
-  await marks(page).nth(0).focus();
+  // The arrow keys on a variant select another one, and the focus follows.
+  await variantLinks(page).nth(0).focus();
   await page.keyboard.press("ArrowRight");
-  await expect(selected(page)).toHaveAccessibleName(/ 2 of 7$/);
-  await expect(marks(page).nth(1)).toBeFocused();
-  // A link is a Tab stop without a tabindex. The other marks have -1.
-  await expect(marks(page).nth(1)).not.toHaveAttribute("tabindex");
-  await expect(marks(page).nth(0)).toHaveAttribute("tabindex", "-1");
+  await expect(selectedVariant(page)).toHaveAccessibleName(/^Solid\./);
+  await expect(variantLinks(page).nth(1)).toBeFocused();
+  // A link is a Tab stop without a tabindex. The other variants have -1.
+  await expect(variantLinks(page).nth(1)).not.toHaveAttribute("tabindex");
+  await expect(variantLinks(page).nth(0)).toHaveAttribute("tabindex", "-1");
   // A held key does not repeat the selection.
   await page.keyboard.down("ArrowRight");
   await page.keyboard.down("ArrowRight");
   await page.keyboard.down("ArrowRight");
   await page.keyboard.up("ArrowRight");
-  await expect(selected(page)).toHaveAccessibleName(/ 3 of 7$/);
-  await expect(marks(page).nth(2)).toBeFocused();
+  await expect(selectedVariant(page)).toHaveAccessibleName(/^Dark\./);
+  await expect(variantLinks(page).nth(2)).toBeFocused();
 });
 
-test("Home and End on a variant mark select the first and the last variant", async ({ page }) => {
-  await marks(page).nth(2).click();
-  await expect(selected(page)).toHaveAccessibleName(/ 3 of 7$/);
-  await marks(page).nth(2).focus();
+test("Home and End on a variant select the first and the last variant", async ({ page }) => {
+  await variantLinks(page).nth(2).click();
+  await expect(selectedVariant(page)).toHaveAccessibleName(/^Dark\./);
+  await variantLinks(page).nth(2).focus();
   await page.keyboard.press("End");
-  await expect(selected(page)).toHaveAccessibleName(/ 7 of 7$/);
-  await expect(marks(page).nth(6)).toBeFocused();
+  await expect(selectedVariant(page)).toHaveAccessibleName(/^Wide\./);
+  await expect(variantLinks(page).nth(6)).toBeFocused();
   await page.keyboard.press("Home");
-  await expect(selected(page)).toHaveAccessibleName(/ 1 of 7$/);
-  await expect(marks(page).nth(0)).toBeFocused();
+  await expect(selectedVariant(page)).toHaveAccessibleName(/^React\./);
+  await expect(variantLinks(page).nth(0)).toBeFocused();
   // The memory of Up and Down holds the variant of Home and End.
   await page.keyboard.press("End");
   await page.getByLabel("Review workspace", { exact: true }).focus();
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowUp");
-  await expect(selected(page)).toHaveAccessibleName(/ 7 of 7$/);
+  await expect(selectedVariant(page)).toHaveAccessibleName(/^Wide\./);
 });
 
-// With more than 8 variants, the marks are counted by state. Home and End on
-// a counted mark still select the first and the last variant.
-test("Home and End on a counted mark select the first and the last variant", async ({ page }) => {
+// The toolbar of a screenshot with many variants has its own scroll, so the
+// stage keeps its room.
+test("Home and End reach the ends of many variants, and only the toolbar scrolls", async ({
+  page,
+}) => {
   await page.evaluate(() => {
     const model = window.reviewFixture.model();
     const item = model.items[0];
-    if (!item) throw new Error("Expected a screenshot.");
-    const copies = item.variants.map((variant) => ({
-      ...structuredClone(variant),
-      key: `${variant.key}-copy`,
-      id: `${variant.id}-copy`,
-      label: `${variant.label} copy`,
+    const [source] = item?.variants ?? [];
+    if (!item || !source) throw new Error("Expected a screenshot.");
+    item.variants = Array.from({ length: 24 }, (_, index) => ({
+      ...structuredClone(source),
+      id: `row-many-${index}`,
+      key: `dialog-with-a-long-descriptive-variant-name-${index}`,
+      label: `Dialog with a long descriptive variant name ${index}`,
     }));
-    item.variants = [...item.variants, ...copies];
     window.reviewFixture.update(model);
   });
-  await expect(selected(page)).toHaveAccessibleName(/ 1 of 14$/);
-  const counted = page
-    .getByRole("toolbar", { name: "Variants by state", exact: true })
-    .getByRole("link");
-  await counted.first().focus();
-  // Each variant needs review, so the row has one counted mark. Right on it
-  // has no mark to move to, so the page key selects the next variant.
-  await expect(counted).toHaveCount(1);
-  await page.keyboard.press("ArrowRight");
-  await expect(selected(page)).toHaveAccessibleName(/ 2 of 14$/);
+  const toolbar = page.getByRole("toolbar", { name: "Variants", exact: true });
+  const variants = variantLinks(page);
+  await expect(variants).toHaveCount(24);
+  const [box, stage] = await Promise.all([
+    toolbar.boundingBox(),
+    page.getByRole("region", { name: "Selected variant", exact: true }).boundingBox(),
+  ]);
+  expect(box?.height).toBeLessThanOrEqual(112);
+  expect(stage?.height).toBeGreaterThan(400);
+  // The name on screen ends early, and the accessible name is complete.
+  const first = variants.first();
+  await expect(first).toHaveAccessibleName(
+    "dialog-with-a-long-descriptive-variant-name-0. Needs review",
+  );
+  expect((await first.boundingBox())?.width).toBeLessThan(230);
+  const scrollTop = () => toolbar.evaluate((element) => element.scrollTop);
+  // The label of the fixture is above the page, so the page can scroll.
+  await page.getByLabel("Review workspace", { exact: true }).focus();
+  const pageScroll = await page.evaluate(() => window.scrollY);
+  await first.focus();
   await page.keyboard.press("End");
-  await expect(selected(page)).toHaveAccessibleName(/ 14 of 14$/);
+  await expect(variants.nth(23)).toBeFocused();
+  await expect(variants.nth(23)).toHaveAttribute("aria-current", "true");
+  await expect(variants.nth(23)).toBeInViewport({ ratio: 1 });
+  expect(await scrollTop()).toBeGreaterThan(0);
   await page.keyboard.press("Home");
-  await expect(selected(page)).toHaveAccessibleName(/ 1 of 14$/);
-});
-
-// With two counted marks, Left and Right move between them and loop, and they
-// do not reach the keys of the page.
-test("the arrow keys move between two counted marks and keep the variant", async ({ page }) => {
-  await page.evaluate(() => {
-    const model = window.reviewFixture.model();
-    const item = model.items[0];
-    if (!item) throw new Error("Expected a screenshot.");
-    const copies = item.variants.map((variant) => ({
-      ...structuredClone(variant),
-      key: `${variant.key}-copy`,
-      id: `${variant.id}-copy`,
-      label: `${variant.label} copy`,
-    }));
-    const approved = copies.at(-1);
-    if (!approved) throw new Error("Expected a copy.");
-    approved.verdict = "approved";
-    item.variants = [...item.variants, ...copies];
-    window.reviewFixture.update(model);
-  });
-  await expect(selected(page)).toHaveAccessibleName(/ 1 of 14$/);
-  const counted = page
-    .getByRole("toolbar", { name: "Variants by state", exact: true })
-    .getByRole("link");
-  await expect(counted).toHaveCount(2);
-  await counted.first().focus();
-  await page.keyboard.press("ArrowRight");
-  await expect(counted.nth(1)).toBeFocused();
-  await page.keyboard.press("ArrowRight");
-  await expect(counted.nth(0)).toBeFocused();
-  await page.keyboard.press("ArrowLeft");
-  await expect(counted.nth(1)).toBeFocused();
-  await expect(selected(page)).toHaveAccessibleName(/ 1 of 14$/);
+  await expect(variants.nth(0)).toBeFocused();
+  await expect(variants.nth(0)).toBeInViewport({ ratio: 1 });
+  expect(await scrollTop()).toBe(0);
+  // The keys of the page scroll it too, with the focus outside the toolbar.
+  await page.getByLabel("Review workspace", { exact: true }).focus();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowUp");
+  await expect(variants).toHaveCount(24);
+  for (let index = 1; index < 24; index += 1) {
+    await page.keyboard.press("ArrowRight");
+    await expect(variants.nth(index)).toHaveAttribute("aria-current", "true");
+  }
+  await expect(variants.nth(23)).toBeInViewport({ ratio: 1 });
+  expect(await page.evaluate(() => window.scrollY)).toBe(pageScroll);
 });
 
 test("the shortcut switch and the sidebar stay as the reviewer left them after a reload", async ({
@@ -236,41 +219,71 @@ test("the shortcut switch and the sidebar stay as the reviewer left them after a
   await expect(approve.locator("kbd")).toHaveCount(1);
   await expect(approve).toHaveAttribute("aria-keyshortcuts", "A");
   await expect(undo).toHaveAttribute("aria-keyshortcuts", "Meta+Z Control+Z");
-  // The keyboard switch is a checkbox of the account menu.
-  const account = page.getByRole("button", { name: "Account menu", exact: true });
-  const shortcuts = page.getByRole("checkbox", { name: "Shortcuts", exact: true });
-  await openPopover(account);
+  // The keyboard switch is in the dialog with the keys.
+  const keys = page.getByRole("button", { name: "Keyboard shortcuts", exact: true });
+  const shortcuts = page
+    .getByRole("dialog", { name: "Keyboard shortcuts", exact: true })
+    .getByRole("switch", { name: "Use shortcuts" });
+  await keys.click();
   await expect(shortcuts).toBeChecked();
   await shortcuts.click();
   await page.keyboard.press("Escape");
+  await expect(shortcuts).toHaveCount(0);
   // The key hints hide while the switch is off, and no control names a key
   // that the page ignores.
   await expect(approve.locator("kbd")).toHaveCount(0);
   await expect(approve).not.toHaveAttribute("aria-keyshortcuts");
   await expect(undo).not.toHaveAttribute("aria-keyshortcuts");
   await expect(page.getByRole("button", { name: "Current", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Hide list", exact: true }).click();
-  await expect(page.getByRole("navigation", { name: "Screenshots" })).toBeHidden();
+  await page.getByRole("button", { name: "Hide the list", exact: true }).click();
+  await expect(screenshotList(page)).toBeHidden();
   await page.reload();
   await ready(page);
-  await account.click();
+  await keys.click();
   await expect(shortcuts).not.toBeChecked();
   await page.keyboard.press("Escape");
+  await expect(shortcuts).toHaveCount(0);
   await expect(approve.locator("kbd")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Show list", exact: true })).toBeVisible();
-  await expect(page.getByRole("navigation", { name: "Screenshots" })).toBeHidden();
+  await expect(page.getByRole("button", { name: "Show the list", exact: true })).toBeVisible();
+  await expect(screenshotList(page)).toBeHidden();
   await page.getByLabel("Review workspace", { exact: true }).focus();
   await page.keyboard.press("ArrowRight");
-  await expect(selected(page)).toHaveAccessibleName(/ 1 of 7$/);
+  await expect(selectedVariant(page)).toHaveAccessibleName(/^React\./);
 });
 
-test("the search placeholder has 60% ink", async ({ page }) => {
-  const alpha = await page
-    .getByRole("textbox", { name: "Search screenshots" })
-    .evaluate((input) => {
-      const color = getComputedStyle(input, "::placeholder").color;
-      const match = /\/ ([\d.]+)\)$/.exec(color);
-      return match ? Number(match[1]) : 1;
-    });
-  expect(alpha).toBeGreaterThanOrEqual(0.6);
-});
+// The placeholder is the only text that says what the field is for.
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`the search placeholder has a contrast of 4.5 to 1 (${colorScheme})`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme });
+    const contrast = await page
+      .getByRole("searchbox", { name: "Search screenshots" })
+      .evaluate((input) => {
+        const context = document.createElement("canvas").getContext("2d");
+        if (!context) throw new Error("Canvas unavailable");
+        const paint = (color: string) => {
+          context.fillStyle = color;
+          context.fillRect(0, 0, 1, 1);
+          const [red = 0, green = 0, blue = 0] = Array.from(
+            context.getImageData(0, 0, 1, 1).data,
+            (channel) => {
+              const value = channel / 255;
+              return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+            },
+          );
+          return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+        };
+        // Each surface from the page to the field, and then the text on them.
+        const surfaces: Element[] = [];
+        for (let element: Element | null = input; element; element = element.parentElement) {
+          surfaces.unshift(element);
+        }
+        let surface = 1;
+        for (const element of surfaces) {
+          surface = paint(getComputedStyle(element).backgroundColor);
+        }
+        const text = paint(getComputedStyle(input, "::placeholder").color);
+        return (Math.max(surface, text) + 0.05) / (Math.min(surface, text) + 0.05);
+      });
+    expect(contrast).toBeGreaterThanOrEqual(4.5);
+  });
+}

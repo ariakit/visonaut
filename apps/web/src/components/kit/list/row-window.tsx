@@ -7,7 +7,9 @@ export interface RowWindowProps {
   items: readonly SessionItem[];
   /** The box that scrolls the rows. Its viewport sets the rows in the document. */
   scroller: RefObject<HTMLElement | null>;
-  /** The height of one row before the browser measures it, in pixels. */
+  /** Puts the rows side by side, for a strip. */
+  horizontal?: boolean;
+  /** The height, or the width in a strip, of one row before the browser measures it, in pixels. */
   estimatedSize: number;
   /** The selected row. It stays in the document out of view. */
   selectedKey: string | null;
@@ -20,8 +22,8 @@ export interface RowWindowProps {
 /**
  * A list of rows that puts only the rows in view in the document, with the
  * stock renderer of Ariakit. A run where each screenshot changed has hundreds
- * of rows. The bar glider of the list positions against the rows, so each
- * row in the document makes each key slower (audit decision D-PERF-01).
+ * of rows, and each row in the document makes each key slower (audit decision
+ * D-PERF-01).
  *
  * The first row and the last row also stay in the document, as the
  * composite renderer of Ariakit keeps them.
@@ -39,6 +41,7 @@ export interface RowWindowProps {
 export function RowWindow({
   items,
   scroller,
+  horizontal,
   estimatedSize,
   selectedKey,
   tabStopKey,
@@ -55,16 +58,17 @@ export function RowWindow({
   return (
     <CollectionRenderer
       items={items.length}
+      orientation={horizontal ? "horizontal" : "vertical"}
       scrollElement={scroller}
       estimatedItemSize={estimatedSize}
-      overscan={2}
+      overscan={8}
       persistentIndices={persistentIndices}
       // The renderer gives the list its full height. The last row brings the
       // gap of the nav, so the list takes it back.
       render={<ul />}
-      className="-mb-(--nav-gap)"
+      className={horizontal ? "-me-1 grid" : "-mb-(--nav-gap)"}
     >
-      {({ index, ...props }) => {
+      {({ index, style, ...props }) => {
         const item = items[index];
         if (!item) return null;
         return (
@@ -74,9 +78,14 @@ export function RowWindow({
           <li
             key={item.key}
             {...props}
+            // The rows of a strip lie in one cell of a grid, so they stay in the
+            // flow and give the strip its height.
+            style={horizontal ? { ...style, position: "relative" } : style}
             aria-setsize={items.length}
             aria-posinset={index + 1}
-            className="inset-x-0 grid pb-(--nav-gap)"
+            className={
+              horizontal ? "col-start-1 row-start-1 w-33 pe-1" : "inset-x-0 grid pb-(--nav-gap)"
+            }
           >
             {children(item)}
           </li>

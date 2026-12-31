@@ -1,7 +1,9 @@
 import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { compactReviewModel } from "../compact-model.ts";
 import { fixtureModel } from "./fixture-model.ts";
 import { openPopover } from "./popover.ts";
+import { getRunGroup, getRunRows } from "./run-table.ts";
 import { readAgain } from "./visibility.ts";
 
 const fixture = "/src/review/__tests__/route-fixture.html";
@@ -19,12 +21,23 @@ function runList(extra: Record<string, unknown> = {}) {
   };
 }
 
+/** The `h1` of the Queue for a run list with no run. */
+function getEmptyQueue(page: Page) {
+  return page.getByRole("heading", { name: "Everything is reviewed", level: 1 });
+}
+
+/** The account menu of the header. Its name has the login of the viewer. */
+function getAccount(page: Page, login = "octo-maintainer") {
+  const name = `Account menu, ${login}`;
+  return page.getByRole("banner").getByRole("button", { name, exact: true });
+}
+
 test("a click on a header link changes the page with no new document and keeps the header", async ({
   page,
 }) => {
   await page.route("**/api/runs", (route) => route.fulfill({ json: runList() }));
   await page.goto(entry("/"));
-  await expect(page.getByRole("heading", { name: "Queue", level: 1 })).toBeVisible();
+  await expect(getEmptyQueue(page)).toBeVisible();
   const documents: string[] = [];
   page.on("request", (request) => {
     if (request.isNavigationRequest()) documents.push(request.url());
@@ -40,7 +53,7 @@ test("a click on a header link changes the page with no new document and keeps t
   await expect(history).toBeFocused();
   await expect(page.getByRole("banner")).toHaveAttribute("data-kept", "");
   await page.getByRole("link", { name: "Visonaut queue" }).click();
-  await expect(page.getByRole("heading", { name: "Queue", level: 1 })).toBeVisible();
+  await expect(getEmptyQueue(page)).toBeVisible();
   await expect(page.getByRole("banner")).toHaveAttribute("data-kept", "");
   expect(documents).toEqual([]);
 });
@@ -85,14 +98,17 @@ test("the header says a change of the alert count and shows the login of the vie
   await page.goto(entry("/"));
   await expect(page.getByRole("link", { name: "Status 1 open alert" })).toBeVisible();
   // The first count is on the link. The page does not say it a second time.
-  const announcement = page.getByRole("banner").locator("[role=status]");
+  const announcement = page.getByRole("status");
   await expect(announcement).toHaveText("");
-  await expect(page.getByRole("button", { name: "Account menu" })).toContainText(
-    "@octo-maintainer",
+  await openPopover(getAccount(page));
+  const menu = page.getByRole("menu", { name: "Account" });
+  await expect(menu).toContainText("octo-maintainer");
+  await expect(menu.getByRole("menuitem", { name: "ariakit/ariakit" })).toHaveAttribute(
+    "href",
+    "https://github.com/ariakit/ariakit",
   );
-  await expect(
-    page.getByRole("banner").getByRole("link", { name: "ariakit/ariakit" }),
-  ).toHaveAttribute("href", "https://github.com/ariakit/ariakit");
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
   alertCount = 2;
   await readAgain(page);
   await expect(page.getByRole("link", { name: "Status 2 open alerts" })).toBeVisible();
@@ -125,9 +141,7 @@ test("a run page that opens by its URL names the viewer and links the alerts wit
   await page.goto(entry("/runs/run-42"));
   await expect(page.locator('[data-evidence="ready"]')).toBeVisible();
   const header = page.getByRole("banner");
-  await expect(header.getByRole("button", { name: "Account menu" })).toContainText(
-    "@octo-maintainer",
-  );
+  await expect(getAccount(page)).toBeVisible();
   const alerts = header.getByRole("link", { name: "Status 2 open alerts" });
   await expect(alerts).toHaveAttribute("href", "/status");
   await expect(alerts.getByLabel("2 open alerts")).toHaveText("2");
@@ -137,10 +151,10 @@ test("a run page that opens by its URL names the viewer and links the alerts wit
   // A phone keeps the link and the account in view.
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(alerts).toBeInViewport();
-  await expect(header.getByRole("button", { name: "Account menu" })).toBeInViewport();
+  await expect(getAccount(page)).toBeInViewport();
 });
 
-test("a run page with no open alert has the Status link with no count", async ({ page }) => {
+test("a run page with no open alert has no link to the alerts", async ({ page }) => {
   await page.route("**/api/**", (route) =>
     route.fulfill({
       json: compactReviewModel({
@@ -152,11 +166,9 @@ test("a run page with no open alert has the Status link with no count", async ({
   );
   await page.goto(entry("/runs/run-42"));
   await expect(page.locator('[data-evidence="ready"]')).toBeVisible();
-  await expect(
-    page.getByRole("banner").getByRole("button", { name: "Account menu" }),
-  ).toContainText("@octo-maintainer");
-  const status = page.getByRole("banner").getByRole("link", { name: "Status", exact: true });
-  await expect(status).toHaveAttribute("href", "/status");
+  // The account and the alert count come with the same answer.
+  await expect(getAccount(page)).toBeVisible();
+  await expect(page.getByRole("banner").getByRole("link", { name: /^Status/ })).toHaveCount(0);
 });
 
 test("a Status page that opens by its URL has the count and the login of the viewer", async ({
@@ -186,9 +198,7 @@ test("a Status page that opens by its URL has the count and the login of the vie
   await page.goto(entry("/status"));
   const header = page.getByRole("banner");
   await expect(header.getByRole("link", { name: "Status 1 open alert" })).toBeVisible();
-  await expect(header.getByRole("button", { name: "Account menu" })).toContainText(
-    "@octo-maintainer",
-  );
+  await expect(getAccount(page)).toBeVisible();
   // The Status page reads no run list, so the count has no other source.
   expect(requests).not.toContain("/api/runs");
   // A new alert changes the count. The page says it, and the header does not
@@ -201,7 +211,7 @@ test("a Status page that opens by its URL has the count and the login of the vie
   // The header says a change in an effect after the render. Cross one frame
   // before the check of what it did not say.
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
-  await expect(header.locator("[role=status]")).toHaveText("");
+  await expect(page.getByRole("status")).toHaveText([/2/, ""]);
 });
 
 test("a header link on the run page asks before it leaves while a decision is not saved", async ({
@@ -242,7 +252,7 @@ test("a header link on the run page asks before it leaves while a decision is no
   await expect(page.getByRole("button", { name: "Retry same command" })).toBeVisible();
   accept = true;
   await queue.click();
-  await expect(page.getByRole("heading", { name: "Queue", level: 1 })).toBeVisible();
+  await expect(getEmptyQueue(page)).toBeVisible();
   expect(messages).toHaveLength(2);
 });
 
@@ -268,7 +278,7 @@ test("a header link on the run page leaves with no question when each decision i
     void dialog.dismiss();
   });
   await page.getByRole("banner").getByRole("link", { name: "Queue" }).click();
-  await expect(page.getByRole("heading", { name: "Queue", level: 1 })).toBeVisible();
+  await expect(getEmptyQueue(page)).toBeVisible();
   expect(messages).toEqual([]);
 });
 
@@ -300,7 +310,7 @@ test("a header link on the run page asks before it leaves while a decision is be
   await command;
   await page.getByRole("banner").getByRole("link", { name: "Queue" }).click();
   await expect.poll(() => messages).toEqual(["A decision is not saved. Leave this run?"]);
-  await expect(page.getByRole("heading", { name: "Queue", level: 1 })).toHaveCount(0);
+  await expect(getEmptyQueue(page)).toHaveCount(0);
 });
 
 test("the pull request page gives the header its repository", async ({ page }) => {
@@ -309,9 +319,9 @@ test("the pull request page gives the header its repository", async ({ page }) =
   );
   await page.goto(entry("/pulls/7"));
   await expect(page.getByRole("heading", { name: "Pull request #7" })).toBeVisible();
-  await expect(
-    page.getByRole("banner").getByRole("link", { name: "ariakit/ariakit" }),
-  ).toBeVisible();
+  // The answer has no login of the viewer.
+  await openPopover(getAccount(page, "Account"));
+  await expect(page.getByRole("menuitem", { name: "ariakit/ariakit" })).toBeVisible();
 });
 
 test("a pull request page that opens by its URL names the viewer and links the alerts with their count", async ({
@@ -333,9 +343,7 @@ test("a pull request page that opens by its URL names the viewer and links the a
   });
   await page.goto(entry("/pulls/7"));
   const header = page.getByRole("banner");
-  await expect(header.getByRole("button", { name: "Account menu" })).toContainText(
-    "@octo-maintainer",
-  );
+  await expect(getAccount(page)).toBeVisible();
   const alerts = header.getByRole("link", { name: "Status 3 open alerts" });
   await expect(alerts).toHaveAttribute("href", "/status");
   // The page reads no run list and no status for the header.
@@ -365,18 +373,18 @@ test("a sign-out from the Queue loads the same URL again and shows the sign-in p
       return route.fulfill({ status: 403, json: { error: { code: "not_maintainer" } } });
     });
     await page.goto(entry("/"));
-    await expect(page.getByRole("heading", { name: "Queue", level: 1 })).toBeVisible();
-    await openPopover(page.getByRole("button", { name: "Account menu" }));
+    await expect(getEmptyQueue(page)).toBeVisible();
+    await openPopover(getAccount(page));
     const load = page.waitForEvent("load");
-    await page.getByRole("button", { name: "Sign out", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Sign out", exact: true }).click();
     await load;
     await expect(page.getByRole("button", { name: "Sign in with GitHub" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Account menu" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^Account menu/ })).toHaveCount(0);
   }
 });
 
 test("the count of the Queue link is the number of runs to review", async ({ page }) => {
-  const run = (id: string, state: string) => ({
+  const run = (id: string, state: string, pending = 1) => ({
     id,
     kind: "pull_request",
     testedSha: "0123456789abcdef",
@@ -385,14 +393,16 @@ test("the count of the Queue link is the number of runs to review", async ({ pag
     createdAt: Date.parse("2026-01-01"),
     comparisonId: null,
     title: id,
-    pending: 1,
+    pending,
     rejected: state === "rejected" ? 1 : 0,
     approved: 0,
   });
-  // A rejected run waits for a decision. A run in progress and a failed run do not.
+  // A rejected run waits for a decision while it has an open change. A run with
+  // no open change, a run in progress, and a failed run do not.
   const actionable = [
     run("needs-review-run", "needs-review"),
-    run("rejected-run", "rejected"),
+    run("rejected-run", "rejected", 2),
+    run("author-run", "rejected"),
     run("comparing-run", "comparing"),
     run("failed-run", "failed"),
   ];
@@ -402,18 +412,22 @@ test("the count of the Queue link is the number of runs to review", async ({ pag
   await page.goto(entry("/"));
   // The card of the next run, and one row for the other run to review.
   await expect(page.getByRole("article", { name: "needs-review-run" })).toBeVisible();
-  await expect(
-    page.getByRole("group", { name: "Runs to review" }).getByRole("link", { name: /rejected-run/ }),
-  ).toBeVisible();
-  await expect(page.getByRole("group", { name: "Running" }).getByRole("link")).toHaveCount(1);
-  await expect(page.getByRole("group", { name: "Needs attention" }).getByRole("link")).toHaveCount(
-    1,
-  );
+  const groups = [
+    { label: "To review", id: "rejected-run" },
+    { label: "Needs attention", id: "failed-run" },
+    { label: "Waiting for the author", id: "author-run" },
+    { label: "Running", id: "comparing-run" },
+  ];
+  for (const { label, id } of groups) {
+    const row = getRunRows(getRunGroup(page, label));
+    await expect(row).toHaveCount(1);
+    await expect(row.getByRole("link")).toHaveAttribute("href", `/runs/${id}`);
+  }
   await expect(page.getByRole("link", { name: "Queue 2 runs to review" })).toBeVisible();
 });
 
 test("a failed sign-out does not open the account menu of the next page", async ({ page }) => {
-  const model = fixtureModel();
+  const model = { ...fixtureModel(), viewerLogin: "octo-maintainer" };
   await page.route("**/api/**", (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/auth/sign-out") {
@@ -430,10 +444,9 @@ test("a failed sign-out does not open the account menu of the next page", async 
     return route.fulfill({ json: compactReviewModel(model) });
   });
   await page.goto(entry("/"));
-  const account = page.getByRole("button", { name: "Account menu" });
-  await openPopover(account);
-  const menu = page.getByRole("dialog");
-  await menu.getByRole("button", { name: "Sign out", exact: true }).click();
+  await openPopover(getAccount(page));
+  const menu = page.getByRole("menu", { name: "Account" });
+  await menu.getByRole("menuitem", { name: "Sign out", exact: true }).click();
   // A new error keeps the menu open and shows in it.
   await expect(menu.getByRole("alert")).toHaveText("Sign-out failed. Please try again.");
   await page.keyboard.press("Escape");
@@ -443,12 +456,32 @@ test("a failed sign-out does not open the account menu of the next page", async 
     window.fixtureRouter.navigate({ to: "/runs/$runId", params: { runId: "run-42" } }),
   );
   await expect(page.locator('[data-evidence="ready"]')).toBeVisible();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(menu).toBeHidden();
   // The error is still in the menu when the person opens it.
-  await page.getByRole("button", { name: "Account menu" }).click();
-  await expect(page.getByRole("dialog").getByRole("alert")).toHaveText(
-    "Sign-out failed. Please try again.",
-  );
+  await openPopover(getAccount(page));
+  await expect(menu.getByRole("alert")).toHaveText("Sign-out failed. Please try again.");
+});
+
+test("the header of the run page keeps its height when the run arrives", async ({ page }) => {
+  let release = () => {};
+  await page.route("**/api/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/review-sessions") {
+      return route.fulfill({ json: { reviewSessionId: "session-header" } });
+    }
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return route.fulfill({ json: compactReviewModel(fixtureModel()) });
+  });
+  await page.goto(entry("/runs/run-42"));
+  await expect(page.getByRole("heading", { name: "Loading the run", level: 1 })).toBeAttached();
+  const loadingHeader = await page.getByRole("banner").boundingBox();
+  release();
+  await expect(page.locator('[data-evidence="ready"]')).toBeVisible();
+  const runHeader = await page.getByRole("banner").boundingBox();
+  expect(loadingHeader?.height).toBeGreaterThan(0);
+  expect(runHeader?.height).toBe(loadingHeader?.height);
 });
 
 test("the header of the run page has the height of the header of a list page", async ({ page }) => {

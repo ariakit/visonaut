@@ -75,14 +75,14 @@ test("a click on History in the header makes no document request and no run list
 }) => {
   await page.route("**/api/runs", (route) => route.fulfill({ json: runList(["Dialog focus"]) }));
   await page.goto(entry("/"));
-  await expect(page.getByRole("heading", { name: "Queue", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "1 run to review", level: 1 })).toBeVisible();
   const requests = countRequests(page);
   await page.getByRole("link", { name: "History", exact: true }).click();
   await expect(page.getByRole("heading", { name: "History", level: 1 })).toBeVisible();
   await expect(page.getByRole("main").getByRole("link")).toContainText(["Dialog focus"]);
   // The Queue again: the same route of the run list, so no read.
   await page.getByRole("link", { name: /^Queue/ }).click();
-  await expect(page.getByRole("heading", { name: "Queue", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "1 run to review", level: 1 })).toBeVisible();
   expect(requests).toEqual({ runs: 0, documents: 0 });
 });
 
@@ -109,7 +109,7 @@ test("a return from a run to the Queue shows the last list at once and reads aga
     return route.fulfill({ json: compactReviewModel(model) });
   });
   await page.goto(entry("/"));
-  await page.getByRole("link", { name: "Review", exact: true }).click();
+  await page.getByRole("link", { name: "Review 2 changes", exact: true }).click();
   await expect(page.locator('[data-evidence="ready"]')).toBeVisible();
   const loadingTexts = await watchLoadingText(page);
   const requests = countRequests(page);
@@ -148,12 +148,12 @@ test("a new read keeps the list, the scroll position, and the focus while it run
   });
   await page.setViewportSize({ width: 1000, height: 500 });
   await page.goto(entry("/"));
-  await expect(page.getByRole("link", { name: /Run number 11 / })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Run number 11,/ })).toBeVisible();
   const loadingTexts = await watchLoadingText(page);
   // The fixture names a run by its place in the list, so a mark names the
   // element of the row: after the read it has the title of another run.
   await page
-    .getByRole("link", { name: /Run number 5 / })
+    .getByRole("link", { name: /Run number 5,/ })
     .evaluate((element) => element.setAttribute("data-kept", ""));
   const row = page.locator("[data-kept]");
   // The focus first: a focus can scroll the row into the view.
@@ -170,14 +170,14 @@ test("a new read keeps the list, the scroll position, and the focus while it run
   expect(await page.evaluate(() => window.scrollY)).toBe(120);
   hold = true;
   await readAgain(page);
-  await expect(page.getByRole("link", { name: /Run number 11 / })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Run number 11,/ })).toBeVisible();
   titles = ["A new run", ...titles];
   release();
   await expect(page.getByRole("heading", { name: "A new run" })).toBeVisible();
   expect(await loadingTexts()).toBe(0);
   await expect(row).toBeFocused();
   expect(await page.evaluate(() => window.scrollY)).toBe(120);
-  await expect(page.getByRole("banner")).toContainText("@octo-maintainer");
+  await expect(page.getByRole("button", { name: "Account menu, octo-maintainer" })).toBeVisible();
 });
 
 for (const [status, screen] of [
@@ -213,7 +213,7 @@ test("the Status page loads when the run list fails, and it asks for no run list
   await page.goto(entry("/status"));
   await expect(page.getByRole("heading", { name: "All systems normal", level: 1 })).toBeVisible();
   // The access check of the status passed, so the account menu is there.
-  await expect(page.getByRole("button", { name: "Account menu" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Account menu/ })).toBeVisible();
   expect(requests.runs).toBe(0);
 });
 
@@ -231,13 +231,15 @@ test("a failed read of the run list says the cause in one sentence and Try again
       : route.fulfill({ json: runList(["Dialog focus"]) }),
   );
   await page.goto(entry("/"));
-  // A band over the shape of the list: the header and the page stay.
-  await expect(page.getByRole("alert")).toHaveText("Could not load runs");
+  // The header and the name of the page stay.
   const main = page.getByRole("main");
-  await expect(main).toContainText("The service is temporarily unavailable.");
-  // The reference is a button that copies it, and not a part of the sentence.
-  await expect(main).not.toContainText("Reference:");
-  await expect(main.getByRole("button", { name: `Error ID ${reference}. Copy` })).toBeVisible();
+  const alert = main.getByRole("alert");
+  await expect(alert).toContainText("The runs did not load");
+  // The reference has a line of its own, and it is not a part of the sentence.
+  await expect(alert.getByText("The service is temporarily unavailable.")).toHaveText(
+    "The service is temporarily unavailable.",
+  );
+  await expect(alert.getByText(reference)).toHaveText(`Reference: ${reference}`);
   await expect(page.getByRole("navigation", { name: "Pages" })).toBeVisible();
   await expect(page.getByRole("heading")).toHaveText(["Queue"]);
   fail = false;
@@ -245,7 +247,7 @@ test("a failed read of the run list says the cause in one sentence and Try again
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: "Dialog focus" })).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
-  // The band and its button are gone. The focus is in the content of the page.
+  // The alert and its button are gone. The focus is in the content of the page.
   await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).not.toBe("BODY");
   expect(
     await page.evaluate(() => document.querySelector("main")?.contains(document.activeElement)),
@@ -258,9 +260,11 @@ test("the Status page of the preview has the preview account and no sign-out", a
   );
   await page.goto(entry("/status"));
   await expect(page.getByRole("heading", { name: "All systems normal", level: 1 })).toBeVisible();
-  await page.getByRole("button", { name: "Preview account menu" }).click();
-  await expect(page.getByRole("dialog")).toContainText("This preview uses sample data.");
-  await expect(page.getByRole("button", { name: "Sign out", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Account menu, Preview account" }).click();
+  await expect(page.getByRole("menu", { name: "Account" })).toContainText(
+    "Sample data, no sign-in",
+  );
+  await expect(page.getByRole("menuitem", { name: "Sign out", exact: true })).toHaveCount(0);
 });
 
 test("the first new read after a document that carried the run list keeps the focus and the list", async ({
@@ -272,7 +276,7 @@ test("the first new read after a document that carried the run list keeps the fo
   await page.goto(`${entry("/")}&documentRead`);
   await expect(page.getByRole("heading", { name: "Dialog focus" })).toBeVisible();
   const loadingTexts = await watchLoadingText(page);
-  const review = page.getByRole("link", { name: "Review", exact: true });
+  const review = page.getByRole("link", { name: "Review 2 changes", exact: true });
   // A mark shows that the same link element stays.
   await review.evaluate((element) => element.setAttribute("data-kept", ""));
   await review.focus();

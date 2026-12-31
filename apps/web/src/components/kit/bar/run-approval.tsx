@@ -1,8 +1,3 @@
-// The run approval of D-WORK-04, from the lab: one menu item with no key, and
-// a confirmation that names the number of changes and how many of them the
-// reviewer did not open. The approval saves ordinary decisions, and one Undo
-// reverses it.
-
 import { cx } from "clava";
 import { useState } from "react";
 import {
@@ -11,9 +6,9 @@ import {
   DialogDismiss,
   DialogHeading,
   DialogProvider,
-} from "../../ariakit/components/dialog.ariakit.react.tsx";
+} from "../../ui/dialog.tsx";
 import { formatCount } from "../format.ts";
-import { overlayRoot } from "../tokens.ts";
+import { overlayText } from "../tokens.ts";
 
 /** The numbers of the confirmation, at the moment the reviewer asks for it. */
 export interface RunApprovalCounts {
@@ -25,22 +20,16 @@ export interface RunApprovalCounts {
   rejected: number;
 }
 
-export interface RunApprovalCommand {
-  disabled: boolean;
-  /** Reads the numbers when the confirmation opens. */
-  getCounts(): RunApprovalCounts;
-  onApprove(): void;
-}
-
 function getApprovalNote({ unopened, rejected }: RunApprovalCounts) {
   const sentences: string[] = [];
   if (unopened > 0) {
-    sentences.push(`${formatCount(unopened)} ${unopened === 1 ? "was" : "were"} not opened.`);
+    sentences.push(`You did not open ${formatCount(unopened)} of them.`);
   }
   if (rejected > 0) {
     const stays = rejected === 1 ? "stays" : "stay";
-    sentences.push(`${formatCount(rejected, "rejected variant")} ${stays} rejected.`);
+    sentences.push(`${formatCount(rejected, "rejected change")} ${stays} rejected.`);
   }
+  sentences.push("One Undo takes all of it back.");
   return sentences.join(" ");
 }
 
@@ -51,14 +40,7 @@ export interface RunApprovalDialogProps {
   onApprove(): void;
 }
 
-/**
- * The confirmation of a run approval, from the stock dialog. Cancel has the
- * focus, so Enter approves nothing.
- * @example
- * const [counts, setCounts] = useState<RunApprovalCounts | null>(null);
- * <MenuItem onClick={() => setCounts(run.getCounts())}>Approve the run…</MenuItem>
- * <RunApprovalDialog counts={counts} onClose={() => setCounts(null)} onApprove={run.onApprove} />
- */
+/** The confirmation of a run approval. Cancel has the focus, so Enter approves nothing. */
 export function RunApprovalDialog({ counts, onClose, onApprove }: RunApprovalDialogProps) {
   // The dialog keeps its numbers while it closes.
   const [shown, setShown] = useState(counts);
@@ -66,27 +48,24 @@ export function RunApprovalDialog({ counts, onClose, onApprove }: RunApprovalDia
     setShown(counts);
   }
   const numbers = counts ?? shown;
-  const note = numbers ? getApprovalNote(numbers) : "";
-  const setOpen = (open: boolean) => {
-    if (open) return;
-    onClose();
-  };
+  const label = `Approve ${formatCount(numbers?.changes ?? 0, "change")}`;
   return (
-    <DialogProvider open={!!counts} setOpen={setOpen}>
-      <Dialog
-        unmountOnHide
-        // With 1rem of padding the two buttons keep their own radius.
-        $p="1rem"
-        className={cx(overlayRoot, "grid max-w-88 gap-4")}
-      >
-        <DialogHeading className="text-lg font-semibold">
-          {`Approve ${formatCount(numbers?.changes ?? 0, "change")}?`}
-        </DialogHeading>
-        {note && <DialogDescription>{note}</DialogDescription>}
+    <DialogProvider
+      open={!!counts}
+      setOpen={(open) => {
+        if (open) return;
+        onClose();
+      }}
+    >
+      <Dialog unmountOnHide className={cx(overlayText, "grid max-w-96 gap-5")}>
+        <div className="grid gap-1.5">
+          <DialogHeading>{`${label}?`}</DialogHeading>
+          {numbers && <DialogDescription>{getApprovalNote(numbers)}</DialogDescription>}
+        </div>
         <div className="flex justify-end gap-2">
           <DialogDismiss autoFocus>Cancel</DialogDismiss>
-          <DialogDismiss $kind="bevel" $layer="brand" onClick={onApprove}>
-            Approve
+          <DialogDismiss $layer="brand" onClick={onApprove}>
+            {label}
           </DialogDismiss>
         </div>
       </Dialog>

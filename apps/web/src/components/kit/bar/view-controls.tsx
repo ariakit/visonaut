@@ -1,8 +1,10 @@
-// The controls of the stage: the view modes, the mask switch, and the stepper
-// of the changed regions.
+// The controls of the stage: the view, the differences, the zoom, and the
+// steps through the changed regions.
 
+import * as ak from "@ariakit/react";
 import { cx } from "clava";
 import {
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Columns2,
@@ -10,44 +12,40 @@ import {
   History,
   Image,
   Layers,
+  Minus,
+  Plus,
   SquareSplitHorizontal,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import {
-  Button,
-  ButtonGlider,
-  ButtonGroup,
-  ButtonSlot,
-} from "../../ariakit/components/button.ariakit.react.tsx";
-import { Text } from "../../ariakit/components/text.ariakit.react.tsx";
-import { Hint, IconButton } from "../controls.tsx";
-import { iconStroke, tertiary } from "../tokens.ts";
-import { modeNames } from "../stage/model.ts";
+import { ButtonGroup } from "../../ui/button-group.tsx";
+import { Button, ButtonLabel, ButtonSlot } from "../../ui/button.tsx";
+import { Text } from "../../ui/text.tsx";
+import { Hint, IconButton, Menu, MenuRadioItem, MenuSeparator } from "../controls.tsx";
+import { formatCount } from "../format.ts";
+import { hasMaskLayer, modeNames } from "../stage/model.ts";
 import type { StageSubject } from "../stage/model.ts";
-import type { StageView, StoredView, ViewMode } from "../view-types.ts";
+import type { StageEngine } from "../stage/view.ts";
+import { zoomSteps } from "../view-types.ts";
+import type { StageView, StoredView, ViewMode, ZoomLevel } from "../view-types.ts";
 
 interface ModeEntry {
   id: ViewMode;
-  label: string;
   key: string;
   icon: LucideIcon;
 }
 
-/** The modes of the stage (D-WORK-02), in the order of the bar, each with its key. */
+/** The modes of the stage, each with its key. */
 export const viewModes: readonly ModeEntry[] = [
-  { id: "new", label: modeNames.new, key: "F", icon: Image },
-  { id: "original", label: modeNames.original, key: "G", icon: History },
-  { id: "side", label: modeNames.side, key: "S", icon: Columns2 },
-  { id: "swipe", label: modeNames.swipe, key: "W", icon: SquareSplitHorizontal },
-  { id: "overlay", label: modeNames.overlay, key: "O", icon: Layers },
+  { id: "new", key: "F", icon: Image },
+  { id: "original", key: "G", icon: History },
+  { id: "side", key: "S", icon: Columns2 },
+  { id: "swipe", key: "W", icon: SquareSplitHorizontal },
+  { id: "overlay", key: "O", icon: Layers },
 ];
 
 type ModeSubject = Pick<StageSubject, "baseline" | "current">;
 
-/**
- * True when the images of a subject can show a mode. It has the rule of
- * `getStageMode`, so a button is on when the stage can show its mode.
- */
+/** True when the images of a subject can show a mode, as in `getStageMode`. */
 export function canShowMode(mode: ViewMode, subject: ModeSubject) {
   const { baseline, current } = subject;
   if (mode === "new") return !!current;
@@ -57,136 +55,191 @@ export function canShowMode(mode: ViewMode, subject: ModeSubject) {
   return baseline.url !== current.url;
 }
 
-export interface ModeButtonsProps {
+/** The view of the stage that the controls change. */
+export interface BarView {
+  /** The mode and the mask switch, which the browser remembers. */
   stored: StoredView;
-  /** The images of the stage, as `view.subject`. */
-  subject: ModeSubject;
-  /** The mode on screen. The stage gives it as `view.mode`. */
-  mode: ViewMode;
+  /** The view on screen: the subject, the mode, and the zoom. */
+  engine: StageEngine;
 }
 
-/**
- * The view modes as icon buttons with the stock selected glider. Each tooltip
- * has the name and the key. They are buttons and not radios: a radio group
- * keeps the arrow keys, which belong to the list and the variants. The mode
- * on screen is the current one of the set (`aria-current`), which is also
- * the state that the glider follows.
- */
-export function ModeButtons({ stored, subject, mode: shown }: ModeButtonsProps) {
+// They are buttons and not radios: a radio group keeps the arrow keys, which
+// belong to the list and to the variants.
+function ModeButtons({ view }: { view: BarView }) {
+  const { stored, engine } = view;
   return (
-    <ButtonGroup aria-label="View mode" $p="none" $gap="xs" className="flex-none">
-      {viewModes.map((mode) => {
-        const selected = mode.id === shown;
-        return (
-          <Hint key={mode.id} label={mode.label} shortcut={[mode.key]}>
-            <Button
-              aria-label={mode.label}
-              aria-current={selected ? "true" : undefined}
-              aria-keyshortcuts={mode.key}
-              disabled={!canShowMode(mode.id, subject)}
-              accessibleWhenDisabled
-              onClick={() => stored.setMode(mode.id)}
-            >
-              <ButtonSlot>
-                <mode.icon strokeWidth={iconStroke} />
-              </ButtonSlot>
-            </Button>
-          </Hint>
-        );
-      })}
-      <ButtonGlider />
+    <ButtonGroup aria-label="View" $kind="segmented">
+      {viewModes.map((mode) => (
+        <Hint key={mode.id} label={modeNames[mode.id]} shortcut={[mode.key]}>
+          <Button
+            $kind="segmented"
+            aria-label={modeNames[mode.id]}
+            aria-current={mode.id === engine.mode ? "true" : undefined}
+            aria-keyshortcuts={mode.key}
+            disabled={!canShowMode(mode.id, engine.subject)}
+            accessibleWhenDisabled
+            onClick={() => stored.setMode(mode.id)}
+          >
+            <ButtonSlot>
+              <mode.icon />
+            </ButtonSlot>
+          </Button>
+        </Hint>
+      ))}
     </ButtonGroup>
   );
 }
 
-export interface MaskToggleProps {
-  stored: StoredView;
-  /** False when the variant on screen has no mask and no size band: a new screenshot. */
-  available: boolean;
+function DifferencesToggle({ view }: { view: BarView }) {
+  const { stored, engine } = view;
+  const available = hasMaskLayer(engine.subject);
+  return (
+    <Hint label={stored.mask ? "Hide the differences" : "Show the differences"} shortcut={["D"]}>
+      <Button
+        aria-label="Differences"
+        aria-pressed={stored.mask && available}
+        aria-keyshortcuts="D"
+        $selectedOffset={2}
+        disabled={!available}
+        accessibleWhenDisabled
+        onClick={() => stored.setMask(!stored.mask)}
+      >
+        <ButtonSlot>
+          <Diff />
+        </ButtonSlot>
+      </Button>
+    </Hint>
+  );
 }
 
-/**
- * Turns the red mask, the boxes of the changed regions, and the band of a
- * size change off and on (`D`).
- * The mask is a switch, not a mode, so it is a switch here too.
- */
-export function MaskToggle({ stored, available }: MaskToggleProps) {
-  const on = stored.mask && available;
+function formatPercent(scale: number) {
+  return `${Math.round(scale * 100)}%`;
+}
+
+interface Preset {
+  id: string;
+  label: string;
+  level: ZoomLevel | "actual";
+}
+
+const presetGroups: Preset[][] = [
+  [
+    { id: "fit", label: "Fit", level: "fit" },
+    { id: "width", label: "Fit width", level: "width" },
+    { id: "actual", label: "Actual pixels", level: "actual" },
+  ],
+  zoomSteps.map((step) => ({ id: String(step), label: formatPercent(step), level: step })),
+];
+
+/** The preset of a level. Empty for a level between two presets. */
+function getPresetId(level: ZoomLevel) {
+  if (typeof level === "string") return level;
+  if (zoomSteps.includes(level)) return String(level);
+  return level === 1 / (window.devicePixelRatio || 1) ? "actual" : "";
+}
+
+function ZoomControl({ view }: { view: StageView }) {
+  const percent = view.scale == null ? "" : formatPercent(view.scale);
   return (
-    // A group of its own, so that its glider does not follow the modes.
-    <ButtonGroup role="presentation" $p="none" className="flex-none">
-      <Hint label="Mask" shortcut={["D"]}>
-        <Button
-          role="switch"
-          aria-label="Mask"
-          aria-checked={on}
-          aria-keyshortcuts="D"
-          disabled={!available}
-          accessibleWhenDisabled
-          onClick={() => stored.setMask(!stored.mask)}
-        >
-          <ButtonSlot>
-            <Diff strokeWidth={iconStroke} />
+    <ButtonGroup aria-label="Zoom" $p="none" $gap="xs">
+      <IconButton
+        label="Zoom out"
+        icon={<Minus />}
+        disabled={!view.canZoomOut}
+        accessibleWhenDisabled
+        onClick={() => view.zoomOut()}
+      />
+      <ak.MenuProvider placement="top" values={{ zoom: getPresetId(view.level) }}>
+        <ak.MenuButton render={<Button aria-label={percent ? `Zoom, ${percent}` : "Zoom"} />}>
+          {/* The width of `100%`, so nothing moves at a step. */}
+          <ButtonLabel className="min-w-[4.5ch] text-center tabular-nums">
+            {percent || " "}
+          </ButtonLabel>
+          <ButtonSlot $size="sm">
+            <ChevronDown />
           </ButtonSlot>
-        </Button>
-      </Hint>
-      <ButtonGlider />
+        </ak.MenuButton>
+        <Menu aria-label="Zoom" className="min-w-40">
+          {presetGroups.map((group, index) => (
+            <div key={group[0]?.label} role="presentation">
+              {index > 0 && <MenuSeparator />}
+              {group.map((preset) => (
+                <MenuRadioItem
+                  key={preset.id}
+                  name="zoom"
+                  value={preset.id}
+                  hideOnClick
+                  onClick={() => view.setLevel(preset.level)}
+                >
+                  {preset.label}
+                </MenuRadioItem>
+              ))}
+            </div>
+          ))}
+        </Menu>
+      </ak.MenuProvider>
+      <IconButton
+        label="Zoom in"
+        icon={<Plus />}
+        disabled={!view.canZoomIn}
+        accessibleWhenDisabled
+        onClick={() => view.zoomIn()}
+      />
     </ButtonGroup>
   );
 }
 
-export interface RegionStepperProps {
-  view: StageView;
-  className?: string;
-}
-
-/**
- * The steps through the changed regions, with their counter. A step zooms the
- * stage to the region, and the box of that region is the current one. The
- * stepper is always in the bar, so that Reject and Approve stay in one place
- * from variant to variant. It is off for a variant with no region: a size
- * change, an addition, a removal.
- * @example
- * <RegionStepper view={engine} />
- */
-export function RegionStepper({ view, className }: RegionStepperProps) {
+function RegionStepper({ view, className }: { view: StageView; className?: string }) {
   const { region, regionCount } = view;
   const none = regionCount === 0;
-  const position = region == null ? "–" : `${region + 1}`;
-  const words =
-    region == null
-      ? `${regionCount} ${regionCount === 1 ? "region" : "regions"}`
-      : `Region ${region + 1} of ${regionCount}`;
+  const text = region == null ? `${regionCount}` : `${region + 1} of ${regionCount}`;
+  // Before the first step, `2` is the number of the differences and not the second one.
+  const name = region == null ? formatCount(regionCount, "difference") : `Difference ${text}`;
   return (
-    <ButtonGroup aria-label="Changed regions" $p="none" $gap="none" className={className}>
+    <ButtonGroup aria-label="Changed regions" $p="none" $gap="xs" className={className}>
       <IconButton
-        label="Previous region"
-        icon={<ChevronLeft strokeWidth={iconStroke} />}
+        label="Previous difference"
+        icon={<ChevronLeft />}
         disabled={none}
         accessibleWhenDisabled
         onClick={() => view.goToRegion(-1)}
       />
-      {/* The width of `12/14`, so the bar does not move at each step or from
-          variant to variant. The text is a live region, so a step is
-          announced. */}
       <Text
+        $ink={70}
         role="status"
-        className={cx(tertiary, "min-w-[4.5ch] self-center text-center tabular-nums")}
+        aria-label={name}
+        className="min-w-[6ch] self-center text-center tabular-nums"
       >
-        {!none && (
-          <>
-            <span aria-hidden>{`${position}/${regionCount}`}</span>
-            <span className="sr-only">{words}</span>
-          </>
-        )}
+        {none ? "–" : text}
       </Text>
       <IconButton
-        label="Next region"
-        icon={<ChevronRight strokeWidth={iconStroke} />}
+        label="Next difference"
+        icon={<ChevronRight />}
         disabled={none}
         accessibleWhenDisabled
         onClick={() => view.goToRegion(1)}
       />
     </ButtonGroup>
+  );
+}
+
+export interface ViewControlsProps {
+  view: BarView;
+  className?: string;
+}
+
+/** Each control of the stage, in the order of use: view, differences, zoom. */
+export function ViewControls({ view, className }: ViewControlsProps) {
+  return (
+    <div className={cx("flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2", className)}>
+      <div className="flex items-center gap-1">
+        <ModeButtons view={view} />
+        <DifferencesToggle view={view} />
+      </div>
+      <ZoomControl view={view.engine} />
+      {/* A bar that is not wide has no room for it. A box on the image still
+          zooms. */}
+      <RegionStepper view={view.engine} className="@max-[67rem]/bar:hidden" />
+    </div>
   );
 }

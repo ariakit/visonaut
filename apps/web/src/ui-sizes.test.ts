@@ -5,9 +5,9 @@ import { expect, test } from "vitest";
 
 const source = fileURLToPath(new URL(".", import.meta.url));
 
-// The copy of Ariakit UI is upstream code and has its own sizes.
+// The Ariakit UI components have their own sizes and colors.
 const files = globSync("**/*.{ts,tsx,css}", { cwd: source }).filter(
-  (file) => !file.startsWith("components/ariakit/") && file !== "ui-sizes.test.ts",
+  (file) => !file.startsWith("components/ui/") && file !== "ui-sizes.test.ts",
 );
 
 function find(pattern: RegExp) {
@@ -18,23 +18,15 @@ test("no class sets a fixed text size", () => {
   expect(find(/\btext-\[(length:)?[\d.]+(px|rem|em)\]|\[font-size:|fontSize:/)).toEqual([]);
 });
 
-test("each page shell sets the one base text size", () => {
-  // The review workspace and its loading shape render their own shell root.
-  for (const file of ["review/review-workspace.tsx", "review/run-loading.tsx"]) {
-    const workspace = readFileSync(join(source, file), "utf8");
-    expect(workspace).toMatch(/<Shell\b[^>]*className="[^"]*\btext-sm\b/s);
-  }
-  // The shell of each other page takes the size from one token.
-  const tokens = readFileSync(join(source, "components/kit/tokens.ts"), "utf8");
-  expect(tokens).toMatch(/export const pageRoot = "text-sm";/);
-  const shell = readFileSync(join(source, "components/kit/shell.tsx"), "utf8");
-  expect(shell).toMatch(/<Shell\b[^>]*className=\{cx\(pageRoot,/s);
-  // No other file renders a shell root.
+test("each page takes its text size from the shell", () => {
+  // The shell sets the size and the spacing that follows it. No other file
+  // renders a shell root.
   expect(find(/<Shell\b/).toSorted()).toEqual([
     "components/kit/shell.tsx",
     "review/review-workspace.tsx",
     "review/run-loading.tsx",
   ]);
+  expect(find(/<Shell\b[^>]*\$size=/s)).toEqual([]);
 });
 
 test("the style sheet that has the theme is imported once", () => {
