@@ -1168,7 +1168,8 @@ describe("Private HTTP boundary with real local D1 and R2", () => {
     const item = objects(model.items)[0];
     expect(item).toBeDefined();
     const variant = objects(item?.variants)[0];
-    expect(variant?.labelParts).toEqual([
+    const facts = objects(model.metadata)[Number(variant?.metadata)];
+    expect(facts?.labelParts).toEqual([
       { kind: "framework", value: "react" },
       { kind: "browser", value: "chromium" },
       { kind: "colorScheme", value: "light" },

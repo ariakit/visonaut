@@ -1366,7 +1366,7 @@ async function unchangedRun(
     }
     return route.fulfill({
       json: {
-        format: "review-captures-1",
+        format: "review-captures-2",
         page: number,
         pages: pages.length,
         ...compactReviewItems(items),

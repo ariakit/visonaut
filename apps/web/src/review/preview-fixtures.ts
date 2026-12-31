@@ -19,7 +19,6 @@ function fixtureImage(id: string, fill: string): ReviewImage {
   return {
     id,
     url: `data:image/svg+xml,${encodeURIComponent(svg)}`,
-    digest: id,
     width: 640,
     height: 400,
   };

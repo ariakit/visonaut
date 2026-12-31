@@ -831,7 +831,7 @@ test("a command with too many targets says how to continue", async () => {
 test("a conflict keeps its status when its evidence is malformed", async () => {
   await expect(
     failedRefresh(() =>
-      json({ error: { code: "conflict" }, model: { format: "compact-review-2" } }, 409),
+      json({ error: { code: "conflict" }, model: { format: "compact-review-3" } }, 409),
     ),
   ).rejects.toMatchObject({
     name: "ReviewCommandError",

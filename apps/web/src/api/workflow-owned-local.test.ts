@@ -64,6 +64,19 @@ import {
 } from "./test-workflow-owned.ts";
 
 /**
+ * The digest of the stored image that a review answer names. The answer has
+ * only the image ID, and the digest tells which image the page shows.
+ */
+async function digestOfShown(shown: { id: string } | null | undefined) {
+  if (!shown) return null;
+  const stored = await database
+    .prepare("SELECT digest FROM visonaut_images WHERE id = ?")
+    .bind(shown.id)
+    .first<{ digest: string }>();
+  return stored?.digest;
+}
+
+/**
  * Stage a run with 4 changed captures, 1 that stays, 1 that it adds, and 1
  * that it removes from its baseline.
  */
@@ -411,8 +424,12 @@ describe("trusted local Submit", () => {
       if (!profile) throw new Error("Expected the measured profile.");
       expect(first?.variants[0]).toMatchObject({
         label: "react · chromium · light · react-light",
-        candidateProfile: await digestRenderingProfile(profile.profile),
+        // The answer has the start of the digest that the page shows.
+        candidateProfile: (await digestRenderingProfile(profile.profile)).slice(0, 12),
         kind: "changed",
+        // The settings of the capture, and not the policy of the project.
+        threshold: "Color threshold 0.2; maximum 0 pixels; ",
+        policy: await digestJson({ threshold: 0.2, maxDiffPixels: 0 }),
       });
       if (!run.inventory_key || !run.inventory_digest || run.inventory_bytes == null) {
         throw new Error("Expected the complete run inventory.");
@@ -510,16 +527,23 @@ describe("trusted local Submit", () => {
         });
         expect(costs.totals().rows_written).toBe(0);
         expect(new TextEncoder().encode(JSON.stringify(answer)).byteLength).toBeLessThan(20_000);
+        // A large run has thousands of images, so the answer has no digest and
+        // no address of them, and it has each shared fact one time.
+        expect(answer.images.length).toBeGreaterThan(0);
+        for (const sent of answer.images) {
+          expect(Object.keys(sent).sort()).toEqual(["height", "id", "width"]);
+        }
+        expect(answer.metadata).toHaveLength(1);
         const model = parseReviewModel(answer);
         expect(model.items.map((item) => [item.key, item.name, item.variants[0]?.kind])).toEqual(
           changedNames.map((name) => [`dialog/${name}`, `Dialog ${name}`, "changed"]),
         );
         for (const item of model.items) {
-          expect(item.variants[0]).toMatchObject({
-            reference: { digest: image.digest, width: image.width, height: image.height },
-            candidate: { digest: profiledImage.digest },
-            diff: { digest: image.digest },
-          });
+          const shown = item.variants[0];
+          expect(shown?.reference).toMatchObject({ width: image.width, height: image.height });
+          expect(await digestOfShown(shown?.reference)).toBe(image.digest);
+          expect(await digestOfShown(shown?.candidate)).toBe(profiledImage.digest);
+          expect(await digestOfShown(shown?.diff)).toBe(image.digest);
         }
         expect(model.unchanged).toEqual({
           count: captureCount - changedNames.length,
@@ -625,12 +649,14 @@ describe("trusted local Submit", () => {
             kind: "unchanged",
             revision: 0,
             verdict: null,
-            reference: { digest: image.digest, width: image.width, height: image.height },
-            candidate: { digest: image.digest },
+            reference: { width: image.width, height: image.height },
             diff: null,
           },
         ],
       });
+      const shown = second.items[0]?.variants[0];
+      expect(await digestOfShown(shown?.reference)).toBe(image.digest);
+      expect(await digestOfShown(shown?.candidate)).toBe(image.digest);
       // A link names a capture, and the answer is the page that holds it.
       const located = await read(
         `item=${encodeURIComponent(ordered[3_000] ?? "")}&variant=${encodeURIComponent(variantKey)}`,
@@ -716,11 +742,13 @@ describe("trusted local Submit", () => {
         changedNames.map((name) => `dialog/${name}`),
       );
       for (const item of model.items) {
-        expect(item.variants[0]).toMatchObject({
+        const shown = item.variants[0];
+        expect(shown).toMatchObject({
           kind: "changed",
-          reference: { digest: image.digest, width: image.width, height: image.height },
-          candidate: { digest: profiledImage.digest },
+          reference: { width: image.width, height: image.height },
         });
+        expect(await digestOfShown(shown?.reference)).toBe(image.digest);
+        expect(await digestOfShown(shown?.candidate)).toBe(profiledImage.digest);
       }
       expect(model.unchanged).toEqual({ count: 2, pages: 1 });
     } finally {
@@ -1283,11 +1311,8 @@ describe("trusted local Submit", () => {
     const added = model.items
       .flatMap((item) => item.variants)
       .find((variant) => variant.kind === "added");
-    expect(added).toMatchObject({
-      kind: "added",
-      reference: null,
-      candidate: { digest: image.digest },
-    });
+    expect(added).toMatchObject({ kind: "added", reference: null });
+    expect(await digestOfShown(added?.candidate)).toBe(image.digest);
   });
 
   it("compares a run with a reference in pages, with a removed and an added capture on each page", async () => {

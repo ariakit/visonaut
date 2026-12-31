@@ -80,7 +80,6 @@ export function createImages() {
 function image(id, role) {
   return {
     id: `${id}-${role}`,
-    digest: `${id}-${role}-synthetic-digest`,
     url: `/media/${id}/${role}.png`,
     width: 1280,
     height: 720,
