@@ -12,7 +12,6 @@ export interface ReviewSelection {
 export interface ReviewImage {
   id: string;
   url: string;
-  digest: string;
   width: number;
   height: number;
   /** The bytes of the image are gone: the page does not offer a retry. */
@@ -57,6 +56,7 @@ export interface ReviewVariant {
   cli?: string;
   policy?: string;
   threshold?: string;
+  /** The start of the profile digest, as the page shows it. */
   referenceProfile?: string;
   candidateProfile?: string;
   error?: string;

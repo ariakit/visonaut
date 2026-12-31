@@ -11,6 +11,7 @@ import {
   compactReviewItems,
   compactReviewModel,
   type CompactCapturePage,
+  reviewImageUrl,
 } from "../review/compact-model.ts";
 import type { ReviewModel, ComparisonState } from "../review/model.ts";
 import { dashboard, type RunsAnswer } from "./dashboard.js";
@@ -51,7 +52,6 @@ import { alertCountSql, operationsStatus } from "./operations.js";
 interface ImageView {
   id: string;
   url: string;
-  digest: string;
   width: number;
   height: number;
   /** The bytes of the image are gone, so the image route answers 404. */
@@ -93,7 +93,6 @@ interface VariantView {
 }
 interface ImageRecord {
   id: string;
-  digest: string;
   width: number;
   height: number;
   /** 0 for an image with no bytes. Only the records of the capture lists have it. */
@@ -116,12 +115,35 @@ interface DecisionRecord {
 }
 
 /**
+ * The start of a digest, as the page shows it. Nearly every variant has its
+ * own profile, so complete digests would be a large part of a large answer.
+ */
+function shownDigest(digest: string) {
+  return digest.slice(0, 12);
+}
+
+/**
+ * The capture metadata that a review answer reads. The stored metadata has
+ * more, such as the source and the environment, which are most of its bytes.
+ */
+const reviewMetadataSql = `json_object(${[
+  "name",
+  "variant",
+  "candidateStored",
+  "comparison",
+  "comparisonDigest",
+]
+  .map((field) => `'${field}',json_extract(c.metadata_json,'$.${field}')`)
+  .join(",")})`;
+
+/**
  * Selects the decisions that match `where`, each with the run and the lineage
  * of the decision that a copy came from. Both are null for a decision that is
  * no copy, and for a copy whose source row is gone.
  */
 function decisionsWithSourceSql(where: string) {
-  return `SELECT decision.*, source_run.id AS source_run_id, source_run.lineage_key AS source_lineage_key
+  return `SELECT decision.id, decision.verdict, decision.kind, decision.actor_id, decision.revoked,
+    source_run.id AS source_run_id, source_run.lineage_key AS source_lineage_key
     FROM visonaut_decisions decision
     LEFT JOIN visonaut_decisions source_decision ON source_decision.id = decision.source_decision_id
     LEFT JOIN visonaut_comparison_rows source_row ON source_row.id = source_decision.row_id
@@ -303,7 +325,7 @@ function storedBaseline(row: ReviewRow, referenceDigest: unknown) {
   }
   return {
     capture: { id: row.id, image_id: imageId, metadata_json: row.reference_json },
-    image: { id: imageId, digest: referenceDigest, width, height },
+    image: { id: imageId, width, height },
   };
 }
 
@@ -387,8 +409,7 @@ function reviewItems({
     if (!image) return null;
     return {
       id: image.id,
-      url: `/images/${image.id}`,
-      digest: image.digest,
+      url: reviewImageUrl(image.id),
       width: image.width,
       height: image.height,
       ...(image.bytes_present === 0 ? { expired: true as const } : {}),
@@ -501,10 +522,10 @@ function reviewItems({
           ? `Color threshold ${object(metadata.comparison).threshold}; ${object(metadata.comparison).maxDiffPixels === undefined ? "" : `maximum ${object(metadata.comparison).maxDiffPixels} pixels; `}${object(metadata.comparison).maxDiffPixelRatio === undefined ? "" : `ratio ${object(metadata.comparison).maxDiffPixelRatio}`}`
           : threshold,
       ...(typeof tuple.referenceProfileDigest === "string"
-        ? { referenceProfile: tuple.referenceProfileDigest }
+        ? { referenceProfile: shownDigest(tuple.referenceProfileDigest) }
         : {}),
       ...(typeof tuple.candidateProfileDigest === "string"
-        ? { candidateProfile: tuple.candidateProfileDigest }
+        ? { candidateProfile: shownDigest(tuple.candidateProfileDigest) }
         : {}),
       ...(stoppedBeforeEvidence
         ? { error: "Comparison stopped before evidence was available." }
@@ -602,7 +623,7 @@ export async function reviewCapturePage(
     policyDigest: comparison.policy_digest,
     threshold: policyThreshold(policy?.policy_json ?? "{}"),
   });
-  return { format: "review-captures-1", page, pages, ...compactReviewItems(items) };
+  return { format: "review-captures-2", page, pages, ...compactReviewItems(items) };
 }
 
 /**
@@ -716,12 +737,12 @@ export async function reviewModel(
               : [
                   context.database
                     .prepare(
-                      "SELECT c.id, c.image_id, c.metadata_json FROM visonaut_captures c WHERE c.id IN (SELECT candidate_capture_id FROM visonaut_comparison_rows WHERE comparison_id = ? UNION SELECT reference_capture_id FROM visonaut_comparison_rows WHERE comparison_id = ?)",
+                      `SELECT c.id, c.image_id, ${reviewMetadataSql} AS metadata_json FROM visonaut_captures c WHERE c.id IN (SELECT candidate_capture_id FROM visonaut_comparison_rows WHERE comparison_id = ? UNION SELECT reference_capture_id FROM visonaut_comparison_rows WHERE comparison_id = ?)`,
                     )
                     .bind(comparison.id, comparison.id),
                   context.database
                     .prepare(
-                      "SELECT i.id, i.digest, i.width, i.height FROM visonaut_images i WHERE i.run_id = (SELECT run_id FROM visonaut_comparisons WHERE id = ?) OR i.id IN (SELECT c.image_id FROM visonaut_captures c JOIN visonaut_comparison_rows r ON r.reference_capture_id = c.id OR r.candidate_capture_id = c.id WHERE r.comparison_id = ?)",
+                      "SELECT i.id, i.width, i.height FROM visonaut_images i WHERE i.run_id = (SELECT run_id FROM visonaut_comparisons WHERE id = ?) OR i.id IN (SELECT c.image_id FROM visonaut_captures c JOIN visonaut_comparison_rows r ON r.reference_capture_id = c.id OR r.candidate_capture_id = c.id WHERE r.comparison_id = ?)",
                     )
                     .bind(comparison.id, comparison.id),
                   context.database

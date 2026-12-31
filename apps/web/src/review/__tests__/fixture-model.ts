@@ -4,7 +4,6 @@ function image(id: string, fill: string): ReviewImage {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400"><rect width="600" height="400" fill="#fff"/><rect x="120" y="90" width="360" height="220" rx="12" fill="${fill}"/><text x="150" y="140" font-family="sans-serif" font-size="24" fill="#222">Success dialog</text><rect x="150" y="185" width="250" height="10" fill="#adb5c1"/><rect x="150" y="210" width="210" height="10" fill="#adb5c1"/><rect x="320" y="250" width="125" height="35" rx="6" fill="#4c5d75"/><text x="360" y="273" font-family="sans-serif" font-size="14" fill="#fff">Done</text></svg>`;
   return {
     id,
-    digest: id,
     url: `data:image/svg+xml,${encodeURIComponent(svg)}`,
     width: 600,
     height: 400,

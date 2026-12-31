@@ -202,17 +202,19 @@ it("saves one Approve to the database through the review queue", async () => {
   if (!item || !variant) throw new Error("The seed run has no button variant.");
   expect(variant).toMatchObject({
     key: "react-light",
-    label: "react · chromium · light · react-light",
     kind: "changed",
     verdict: null,
     maskExpected: true,
     // The accent bar of the seed button grows from 12 to 20 rows of 140 pixels.
     changedPixels: 2800,
   });
+  expect(list(model.metadata)[integer(variant.metadata)]).toMatchObject({
+    label: "react · chromium · light · react-light",
+  });
   // The reference, the candidate, and the difference mask are valid PNG images.
   const images = list(model.images);
   for (const index of [variant.reference, variant.candidate, variant.diff]) {
-    const response = await request(string(images[integer(index)]?.url));
+    const response = await request(`/images/${string(images[integer(index)]?.id)}`);
     expect(response.headers.get("content-type")).toBe("image/png");
     const image = await validateImage(new Uint8Array(await response.arrayBuffer()));
     expect(image).toMatchObject({ format: "png", width: 480, height: 300 });

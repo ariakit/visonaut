@@ -1,5 +1,7 @@
 import { runClosedReasons } from "@visonaut/protocol";
 import { fetchOrFail, readFailure, readSuccess } from "../client-error.ts";
+import { reviewImageUrl } from "./compact-model.ts";
+import type { ReviewMetadata } from "./compact-model.ts";
 import { ReviewCommandError } from "./model.ts";
 import type {
   ReviewCapturePage,
@@ -82,10 +84,10 @@ function copySource(value: unknown): NonNullable<ReviewVariant["copiedFrom"]> {
 function image(value: unknown): ReviewImage | null {
   if (value === null) return null;
   const data = record(value);
+  const id = string(data.id);
   return {
-    id: string(data.id),
-    url: string(data.url),
-    digest: string(data.digest),
+    id,
+    url: optionalString(data.url) ?? reviewImageUrl(id),
     width: number(data.width),
     height: number(data.height),
     ...(data.expired === true ? { expired: true as const } : {}),
@@ -107,9 +109,20 @@ function variantPart(value: unknown): ReviewVariantPart {
   };
 }
 
+function metadata(value: unknown): ReviewMetadata {
+  const data = record(value);
+  return {
+    label: string(data.label),
+    labelParts: data.labelParts == null ? undefined : values(data.labelParts).map(variantPart),
+    cli: optionalString(data.cli),
+    policy: optionalString(data.policy),
+    threshold: optionalString(data.threshold),
+  };
+}
+
 interface SharedReviewEvidence {
   images: Array<ReviewImage | null>;
-  metadata: Array<Record<string, unknown>>;
+  metadata: ReviewMetadata[];
   /** The read-only reason of a closed run. The answer has it one time, in its header. */
   readOnlyReason?: string;
   /** The decisions of the run are deleted. The answer has it one time, in its header. */
@@ -119,8 +132,8 @@ interface SharedReviewEvidence {
 function variant(value: unknown, shared: SharedReviewEvidence): ReviewVariant {
   const data = record(value);
   const index = number(data.metadata);
-  const metadata = Number.isInteger(index) && index >= 0 ? shared.metadata[index] : undefined;
-  if (!metadata) {
+  const facts = Number.isInteger(index) && index >= 0 ? shared.metadata[index] : undefined;
+  if (!facts) {
     throw new Error("The service returned invalid review metadata. Refresh before reviewing.");
   }
   const evidence = (value: unknown) => {
@@ -137,8 +150,7 @@ function variant(value: unknown, shared: SharedReviewEvidence): ReviewVariant {
   return {
     id: string(data.id),
     key: string(data.key),
-    label: string(data.label),
-    labelParts: data.labelParts == null ? undefined : values(data.labelParts).map(variantPart),
+    ...facts,
     kind,
     revision: number(data.revision),
     verdict: data.verdict === null ? null : oneOf(data.verdict, ["approved", "rejected"]),
@@ -154,11 +166,8 @@ function variant(value: unknown, shared: SharedReviewEvidence): ReviewVariant {
     maskExpected: data.maskExpected == null ? undefined : boolean(data.maskExpected),
     candidateOmitted: data.candidateOmitted == null ? undefined : boolean(data.candidateOmitted),
     ratio: optionalNumber(data.ratio),
-    cli: optionalString(metadata.cli),
-    policy: optionalString(metadata.policy),
-    threshold: optionalString(metadata.threshold),
-    referenceProfile: optionalString(metadata.referenceProfile),
-    candidateProfile: optionalString(metadata.candidateProfile),
+    referenceProfile: optionalString(data.referenceProfile),
+    candidateProfile: optionalString(data.candidateProfile),
     error: optionalString(data.error),
     ...(shared.decisionsDeleted && isChange ? { decisionDeleted: true } : {}),
     rejectDisabledReason: shared.readOnlyReason,
@@ -179,7 +188,7 @@ function item(value: unknown, shared: SharedReviewEvidence): ReviewItem {
 function items(data: Record<string, unknown>): ReviewItem[] {
   const shared: SharedReviewEvidence = {
     images: values(data.images).map(image),
-    metadata: values(data.metadata).map(record),
+    metadata: values(data.metadata).map(metadata),
     readOnlyReason: data.archived === true ? optionalString(data.readOnlyReason) : undefined,
     decisionsDeleted: data.decisionsDeleted === true,
   };
@@ -188,7 +197,7 @@ function items(data: Record<string, unknown>): ReviewItem[] {
 
 export function parseCapturePage(value: unknown): ReviewCapturePage {
   const data = record(value);
-  if (data.format !== "review-captures-1") {
+  if (data.format !== "review-captures-2") {
     throw new Error("This review format has changed. Refresh before reviewing.");
   }
   return { page: number(data.page), pages: number(data.pages), items: items(data) };
@@ -196,7 +205,7 @@ export function parseCapturePage(value: unknown): ReviewCapturePage {
 
 export function parseReviewModel(value: unknown): ReviewModel {
   const data = record(value);
-  if (data.format !== "compact-review-2") {
+  if (data.format !== "compact-review-3") {
     throw new Error("This review format has changed. Refresh before reviewing.");
   }
   const run = record(data.run);

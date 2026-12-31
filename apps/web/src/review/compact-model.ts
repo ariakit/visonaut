@@ -1,12 +1,23 @@
 import type { ReviewImage, ReviewItem, ReviewModel, ReviewVariant } from "./model.ts";
 
-export interface ReviewMetadata {
-  cli?: string;
-  policy?: string;
-  threshold?: string;
-  referenceProfile?: string;
-  candidateProfile?: string;
+/** The address of a stored image. An answer names only an image with another address. */
+export function reviewImageUrl(id: string) {
+  return `/images/${id}`;
 }
+
+export interface CompactReviewImage extends Omit<ReviewImage, "url"> {
+  /** Only for an image that is not at `reviewImageUrl`, such as a fixture. */
+  url?: string;
+}
+
+/**
+ * The facts that many variants of an answer share. A run has few different
+ * ones, so the answer has each of them one time.
+ */
+export interface ReviewMetadata extends Pick<
+  ReviewVariant,
+  "label" | "labelParts" | "cli" | "policy" | "threshold"
+> {}
 
 /**
  * A variant of an answer. It has no read-only reason and no mark of a deleted
@@ -30,8 +41,8 @@ export interface CompactReviewVariant extends Omit<
 }
 
 export interface CompactReviewModel extends Omit<ReviewModel, "items"> {
-  format: "compact-review-2";
-  images: ReviewImage[];
+  format: "compact-review-3";
+  images: CompactReviewImage[];
   metadata: ReviewMetadata[];
   items: Array<{ key: string; name: string; variants: CompactReviewVariant[] }>;
 }
@@ -41,32 +52,32 @@ export interface CompactCapturePage extends Pick<
   CompactReviewModel,
   "images" | "metadata" | "items"
 > {
-  format: "review-captures-1";
+  format: "review-captures-2";
   page: number;
   pages: number;
 }
 
 /** Send shared evidence and policy fields once. */
 export function compactReviewModel(model: ReviewModel): CompactReviewModel {
-  return { ...model, format: "compact-review-2", ...compactReviewItems(model.items) };
+  return { ...model, format: "compact-review-3", ...compactReviewItems(model.items) };
 }
 
 export function compactReviewItems(
   list: ReviewItem[],
 ): Pick<CompactReviewModel, "images" | "metadata" | "items"> {
-  const images: ReviewImage[] = [];
+  const images: CompactReviewImage[] = [];
   const imageIndexes = new Map<string, number>();
+  const sources: ReviewImage[] = [];
   const metadata: ReviewMetadata[] = [];
   const metadataIndexes = new Map<string, number>();
   const imageIndex = (image: ReviewImage | null) => {
     if (!image) return null;
     let index = imageIndexes.get(image.id);
     if (index !== undefined) {
-      const existing = images[index];
+      const existing = sources[index];
       if (
         !existing ||
         existing.url !== image.url ||
-        existing.digest !== image.digest ||
         existing.width !== image.width ||
         existing.height !== image.height ||
         existing.expired !== image.expired
@@ -75,11 +86,11 @@ export function compactReviewItems(
       }
       return index;
     }
-    if (index === undefined) {
-      index = images.length;
-      images.push(image);
-      imageIndexes.set(image.id, index);
-    }
+    index = images.length;
+    const { url, ...stored } = image;
+    images.push(url === reviewImageUrl(image.id) ? stored : image);
+    sources.push(image);
+    imageIndexes.set(image.id, index);
     return index;
   };
   const items = list.map((item) => ({
@@ -90,17 +101,17 @@ export function compactReviewItems(
         reference,
         candidate,
         diff,
+        label,
+        labelParts,
         cli,
         policy,
         threshold,
-        referenceProfile,
-        candidateProfile,
         rejectDisabledReason: _rejectDisabledReason,
         approveDisabledReason: _approveDisabledReason,
         decisionDeleted: _decisionDeleted,
         ...fields
       } = variant;
-      const shared = { cli, policy, threshold, referenceProfile, candidateProfile };
+      const shared = { label, labelParts, cli, policy, threshold };
       const key = JSON.stringify(shared);
       let index = metadataIndexes.get(key);
       if (index === undefined) {

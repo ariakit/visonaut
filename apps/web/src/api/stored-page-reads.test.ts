@@ -216,10 +216,10 @@ describe("the second request of a run page, for a run in pages", () => {
     );
     expect(secondPage.items[0]?.variants[0]).toMatchObject({
       kind: "unchanged",
-      reference: { url: `/images/image-baseline-${itemKey(1_850)}`, digest: digest("same") },
-      candidate: { url: `/images/image-baseline-${itemKey(1_850)}`, digest: digest("same") },
+      reference: { url: `/images/image-baseline-${itemKey(1_850)}` },
+      candidate: { url: `/images/image-baseline-${itemKey(1_850)}` },
     });
-    expect(secondPage.items[0]?.variants[0]?.referenceProfile).toMatch(/^[a-f0-9]{64}$/);
+    expect(secondPage.items[0]?.variants[0]?.referenceProfile).toMatch(/^[a-f0-9]{12}$/);
 
     // A link to one capture of a run with no index of a Submit job reads the
     // complete lists, as before this change. Both readers give the same answer.
