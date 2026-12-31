@@ -21,17 +21,40 @@ export interface UnchangedScreenshots {
   items: ReviewItem[];
   complete: boolean;
   failed: boolean;
-  /** The page of the selected screenshot is not yet known. */
+  /** The page or the first variant of the selected screenshot is not yet known. */
   locating: boolean;
   /** Loads each page that is not loaded, a few requests at a time. */
   loadAll(): void;
 }
 
-function hasPlace(items: ReviewItem[], selection: { itemKey: string; variantKey?: string }) {
-  const item = items.find((entry) => entry.key === selection.itemKey);
-  if (!item) return false;
-  if (selection.variantKey === undefined) return true;
-  return item.variants.some((variant) => variant.key === selection.variantKey);
+function hasVariant(items: ReviewItem[], itemKey: string, variantKey: string) {
+  const item = items.find((entry) => entry.key === itemKey);
+  return Boolean(item?.variants.some((variant) => variant.key === variantKey));
+}
+
+/**
+ * True while a page that can have a variant of the item is not loaded. The
+ * pages answer in any order, and the variants of an item can be on two pages.
+ * The page puts light before dark, so the first variant can be on the later one.
+ */
+function lacksVariants(
+  pages: ReadonlyMap<number, ReviewItem[]>,
+  total: number,
+  itemKey: string,
+): boolean {
+  let found = false;
+  for (let page = 0; page < total; page++) {
+    const items = pages.get(page);
+    if (!items) return true;
+    if (!items.some((item) => item.key === itemKey)) {
+      if (found) return false;
+      continue;
+    }
+    // Only the last item of a page can continue on the next page.
+    if (items.at(-1)?.key !== itemKey) return false;
+    found = true;
+  }
+  return false;
 }
 
 /**
@@ -116,7 +139,15 @@ export function useUnchangedScreenshots({
   const itemKey = selection?.itemKey;
   const variantKey = selection?.variantKey;
   const selectionKey = JSON.stringify([itemKey, variantKey]);
-  const missing = Boolean(selection && total > 0 && !hasPlace(items, selection));
+  // A link with no variant opens the first variant of its screenshot, so the
+  // choice waits for each page that can have one. The first response has the
+  // changed screenshots, and they do not wait.
+  const missing =
+    itemKey !== undefined &&
+    total > 0 &&
+    (variantKey === undefined
+      ? !model.items.some((item) => item.key === itemKey) && lacksVariants(pages, total, itemKey)
+      : !hasVariant(items, itemKey, variantKey));
   const complete = pages.size >= total;
   // A failed request keeps the address, so that a reload asks again.
   const asked = useRef<string>(undefined);
@@ -151,8 +182,7 @@ export function useUnchangedScreenshots({
     items,
     complete,
     failed: status === "failed",
-    // A link with no variant waits for each page.
-    locating: missing && (variantKey === undefined ? !complete : located !== selectionKey),
+    locating: missing && (variantKey === undefined || located !== selectionKey),
     loadAll,
   };
 }
