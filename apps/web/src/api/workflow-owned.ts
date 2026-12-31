@@ -823,6 +823,35 @@ interface ReuseSource {
 // Bound concurrent R2 operations within one byte-limited reuse page.
 const reuseConcurrency = 6;
 
+// The most copies of one image that the reuse search reads one by one.
+const maximumListedCopies = 100;
+
+/** The row IDs of the three newest sources, with the tables in the order of `from`. */
+function reuseSourcesSql(from: string) {
+  // CROSS JOIN keeps that order: it decides which rows the search reads.
+  return `(SELECT json_group_array(id) FROM (SELECT source.rowid AS id FROM ${from}
+    WHERE source.digest = target.digest AND source.run_id = previous.id AND source.complete = 1
+      AND source.bytes = target.bytes AND source.width = target.width
+      AND source.height = target.height AND source.media_type = target.media_type
+      AND previous.repository_id = ? AND previous.retention_state = 'live'
+      AND previous.submitted_at IS NOT NULL AND previous.id != target.run_id
+    ORDER BY previous.created_at DESC, previous.id DESC LIMIT 3))`;
+}
+
+/**
+ * The three newest sources of the image `target`, as a JSON list of row IDs.
+ * An image with few copies reads each of them, because a search through the
+ * runs would read the whole history for a third match. An unchanged image is
+ * in most earlier runs, so its search starts at the newest run and stops soon.
+ */
+const newestReuseSourcesSql = `CASE WHEN (SELECT COUNT(*) FROM (
+    SELECT 1 FROM ingest_staged_images copy
+    WHERE copy.digest = target.digest AND copy.complete = 1 LIMIT ${maximumListedCopies + 1}
+  )) <= ${maximumListedCopies}
+  THEN ${reuseSourcesSql("ingest_staged_images source CROSS JOIN ingest_staged_runs previous")}
+  ELSE ${reuseSourcesSql("ingest_staged_runs previous CROSS JOIN ingest_staged_images source")}
+  END`;
+
 /** Copy only bytes that this signed job proves it holds. A digest alone is not possession. */
 export async function reuseStagedImages(request: Request, context: ApiContext, runId: string) {
   const { capability, run, job } = await stagedCapability(request, context, runId);
@@ -888,33 +917,18 @@ export async function reuseStagedImages(request: Request, context: ApiContext, r
   }
   const sources = await context.database
     .prepare(
-      // The inner read starts at the newest run and stops at the third match.
-      // An unchanged image is in each earlier run, so a read of all its
-      // sources grows with the history. The EXISTS skips a new image.
       `SELECT source.digest, source.object_key AS source_object_key,
         source.bytes AS source_bytes, source.width AS source_width,
         source.height AS source_height, source.media_type AS source_media_type
       FROM ingest_staged_images target
-      CROSS JOIN json_each((SELECT json_group_array(found.id) FROM (
-        SELECT source.rowid AS id
-        FROM ingest_staged_runs previous
-        CROSS JOIN ingest_staged_images source
-          ON source.digest = target.digest AND source.run_id = previous.id
-        WHERE previous.repository_id = ? AND previous.retention_state = 'live'
-          AND previous.submitted_at IS NOT NULL AND previous.id != target.run_id
-          AND source.complete = 1 AND source.bytes = target.bytes
-          AND source.width = target.width AND source.height = target.height
-          AND source.media_type = target.media_type
-        ORDER BY previous.created_at DESC, previous.id DESC LIMIT 3
-      ) found)) match
+      CROSS JOIN json_each(${newestReuseSourcesSql}) match
       CROSS JOIN ingest_staged_images source ON source.rowid = match.value
       WHERE target.run_id = ? AND target.job_id = ? AND target.complete = 0
         AND target.digest IN (SELECT value FROM json_each(?))
-        AND EXISTS (SELECT 1 FROM ingest_staged_images known
-          WHERE known.digest = target.digest AND known.complete = 1)
       ORDER BY source.digest, match.key`,
     )
     .bind(
+      run.repository_id,
       run.repository_id,
       run.id,
       job.job_id,

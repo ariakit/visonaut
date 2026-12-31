@@ -151,49 +151,53 @@ it("reuses only a proved, retained original and copies it to the new run", async
   expect(final.status).toBe(202);
 });
 
-it("finds the newest sources of an image without a read of each earlier run", async () => {
-  const test = await fixture();
-  await retainedSource(test);
-  const { request } = await reuseProof(test);
-  const source = await database
-    .prepare("SELECT run_id FROM ingest_staged_images WHERE digest=? AND complete=1")
-    .bind(image.digest)
-    .first<{ run_id: string }>();
-  // 400 older runs that all have the image, as an unchanged screenshot does.
-  const columns = async (table: string, replaced: string[]) =>
-    (await database.prepare(`PRAGMA table_info(${table})`).all<{ name: string }>()).results
-      .map((column) => column.name)
-      .filter((name) => !replaced.includes(name))
-      .join(",");
-  const copy = async (table: string, replaced: Record<string, string>) => {
-    const rest = await columns(table, Object.keys(replaced));
-    await database
-      .prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<400)
+it("finds the newest sources of an image with few reads, for one copy and for many", async () => {
+  // A new screenshot is in the run before this one, and in no older run. An
+  // unchanged one is in all of them. The cases share one database, and the
+  // copies of the second one would change the first one, so the order matters.
+  for (const count of [1, 401]) {
+    const test = await fixture();
+    const { sourceRunId } = await retainedSource(test);
+    const { request } = await reuseProof(test);
+    const older = `'older-${count}-'||i`;
+    const columns = async (table: string, replaced: string[]) =>
+      (await database.prepare(`PRAGMA table_info(${table})`).all<{ name: string }>()).results
+        .map((column) => column.name)
+        .filter((name) => !replaced.includes(name))
+        .join(",");
+    const copy = async (table: string, replaced: Record<string, string>) => {
+      const rest = await columns(table, Object.keys(replaced));
+      await database
+        .prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<400)
         INSERT INTO ${table}(${Object.keys(replaced).join(",")},${rest})
         SELECT ${Object.values(replaced).join(",")},${rest} FROM ${table} CROSS JOIN n
         WHERE ${table}.${table === "ingest_staged_runs" ? "id" : "run_id"}=?`)
-      .bind(source?.run_id ?? "")
-      .run();
-  };
-  await copy("ingest_staged_runs", {
-    id: "'older-'||i",
-    workflow_run_id: "'older-'||i",
-    created_at: "created_at-i",
-  });
-  await copy("ingest_staged_bundles", { run_id: "'older-'||i" });
-  await copy("ingest_staged_images", {
-    run_id: "'older-'||i",
-    image_id: "image_id||'-'||i",
-    quarantine_key: "quarantine_key||'-'||i",
-  });
-  const costs = measureD1(nativeDatabase);
-  test.context.database = costs.database;
-  const response = await reuseStagedImages(request, test.context, test.runId);
-  expect(await response.json()).toMatchObject({ reused: [image.digest] });
-  const lookup = costs.costs.find((cost) => cost.sql.includes("AS source_object_key"));
-  costs.report("reuse: sources of one image in 401 runs");
-  // The former statement read 4 rows for each run that has the image.
-  expect(lookup?.rows_read).toBeLessThan(40);
+        .bind(sourceRunId)
+        .run();
+    };
+    await copy("ingest_staged_runs", {
+      id: older,
+      workflow_run_id: older,
+      created_at: "created_at-i",
+    });
+    await copy("ingest_staged_bundles", { run_id: older });
+    if (count > 1) {
+      await copy("ingest_staged_images", {
+        run_id: older,
+        image_id: "image_id||'-'||i",
+        quarantine_key: "quarantine_key||'-'||i",
+      });
+    }
+    const costs = measureD1(nativeDatabase);
+    test.context.database = costs.database;
+    const response = await reuseStagedImages(request, test.context, test.runId);
+    expect(await response.json()).toMatchObject({ reused: [image.digest] });
+    const lookup = costs.costs.find((cost) => cost.sql.includes("AS source_object_key"));
+    costs.report(`reuse: sources of an image with ${count} copies in 401 runs`);
+    // A read of each copy reads 4 rows for each run that has the image. A search
+    // from the newest run reads each run when it finds no third match.
+    expect(lookup?.rows_read, `${count} copies`).toBeLessThan(150);
+  }
 });
 
 it("seals a reused target from its R2 checksum without reading its body again", async () => {
