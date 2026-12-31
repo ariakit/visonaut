@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
+import { getRunGroup, getRunRows } from "./run-table.ts";
 
 const fixture = "/src/review/__tests__/route-fixture.html";
 const queue = `${fixture}?entry=%2F`;
@@ -71,30 +72,37 @@ const second = run("run-second", {
   attempt: 2,
 });
 
+const author = run("run-author", {
+  pullRequestNumber: 7752,
+  title: "Change the radius of Dialog",
+  state: "rejected",
+  pending: 2,
+  rejected: 2,
+  approved: 1,
+});
+
 test("a click on any place of a run row opens the run, and the row has one link with the number and the title", async ({
   page,
 }) => {
   await openQueue(page, [next, second]);
-  const group = page.getByRole("group", { name: "Runs to review" });
-  // The group has one row, and the row is one link.
-  await expect(group.getByRole("link")).toHaveCount(1);
-  const row = group.getByRole("link");
-  await expect(row).toHaveAccessibleName(/Fix Link underline offset in Safari/);
-  await expect(row).toHaveAccessibleName(/#7753/);
-  await expect(row).toHaveAccessibleName(/^Needs review: /);
-  await expect(row).toHaveAttribute("href", "/runs/run-second");
-  // The row has no second control: no button and no link in the link.
-  await expect(row.locator("a, button")).toHaveCount(0);
+  const row = getRunRows(getRunGroup(page, "To review"));
+  await expect(row).toHaveCount(1);
+  // The name also has the state and the attempt, which are outside the title.
+  const link = row.getByRole("link");
+  await expect(link).toHaveAccessibleName(
+    "Needs review: Fix Link underline offset in Safari, #7753, attempt 2",
+  );
+  await expect(link).toHaveAttribute("href", "/runs/run-second");
+  // The row has one Tab stop. The picture of the action is for a mouse only.
+  await expect(row.locator("a:not([tabindex='-1']), button:not([tabindex='-1'])")).toHaveCount(1);
   const box = await row.boundingBox();
   if (!box) throw new Error("The row has no box.");
-  // The link covers the sheet from edge to edge, less the padding of the sheet.
-  const sheet = await group.boundingBox();
-  expect(box.width).toBeGreaterThanOrEqual((sheet?.width ?? Infinity) - 1);
   const places = [
-    // The status disc, the title, the free room of the row, and the state text.
+    // The status mark, the title, the free room under it, the action, and a corner.
     { x: 20, y: box.height / 2 },
     { x: 120, y: 14 },
     { x: box.width / 2, y: box.height - 3 },
+    { x: box.width - 40, y: box.height / 2 },
     { x: box.width - 4, y: 4 },
   ];
   for (const position of places) {
@@ -119,38 +127,36 @@ test("the Queue with 40 runs is shorter than 3 screens of 900 px", async ({ page
   await expect(page.getByText("Change number 39 of the example styles")).toBeVisible();
   const height = await page.evaluate(() => document.documentElement.scrollHeight);
   expect(height).toBeLessThan(3 * 900);
-  await expect(page.getByRole("group", { name: "Runs to review" }).getByRole("link")).toHaveCount(
-    39,
-  );
+  const rows = getRunRows(getRunGroup(page, "To review"));
+  await expect(rows).toHaveCount(39);
   // One row is one line of a list: less than a quarter of the card of before.
-  const row = await page.getByRole("link", { name: /Change number 7 / }).boundingBox();
+  const row = await rows.filter({ hasText: "Change number 7 " }).boundingBox();
   expect(row?.height).toBeLessThan(64);
 });
 
-test("the Queue has the next run as a card, and the other runs in three groups by priority", async ({
+test("the Queue has the next run as a card, and the other runs in four groups by priority", async ({
   page,
 }) => {
   await openQueue(page, [
     run("run-failed", { pullRequestNumber: 7748, title: "Forced colors", state: "failed" }),
     run("run-main", { kind: "main", state: "incomplete" }),
+    author,
     next,
     run("run-stale", { kind: "merge_group", state: "needs-recompare" }),
     second,
     run("run-comparing", { pullRequestNumber: 7755, state: "comparing" }),
   ]);
-  // The page has one hidden `h1`, and each group label is an `h2`.
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Queue");
+  // The one `h1` says how much waits: 17 open changes of the card, and 24.
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("2 runs to review");
+  await expect(page.getByRole("main")).toContainText("41 changes in total");
   const card = page.getByRole("article", { name: "Add a loading state to Button" });
   await expect(card.getByRole("heading", { level: 2 })).toHaveText("Add a loading state to Button");
-  await expect(card).toContainText("#7754");
   // `pending` counts the rejected variant too: 18 less 1 are open.
-  // The text has a comma for a screen reader between its two parts.
-  await expect(card).toContainText(/17 changes · .*1 rejected/);
-  await expect(card.getByRole("img", { name: "Rejected" })).toBeVisible();
-  await expect(card.getByRole("link", { name: "Review", exact: true })).toHaveAttribute(
+  await expect(card.getByRole("link", { name: "Review 17 changes", exact: true })).toHaveAttribute(
     "href",
     "/runs/run-next",
   );
+  await expect(card.getByRole("img", { name: "14 approved, 1 rejected, 17 open" })).toBeVisible();
   // The card is not a link, so its number and its commit open GitHub.
   const pullRequest = card.getByRole("link", { name: "Pull request #7754 on GitHub" });
   await expect(pullRequest).toHaveText("#7754");
@@ -162,31 +168,91 @@ test("the Queue has the next run as a card, and the other runs in three groups b
     "https://github.com/ariakit/ariakit/commit/0123456789abcdef0123456789abcdef01234567",
   );
   await expect(commit).toHaveAttribute("target", "_blank");
-  const review = page.getByRole("group", { name: "Runs to review" });
-  await expect(review.getByRole("link")).toHaveCount(1);
-  await expect(review.getByRole("link")).toContainText(/#7753 · .*attempt 2 · .*23 min ago/);
-  await expect(review.getByRole("link")).toContainText("24 changes");
+  await expect(page.getByRole("table").getByRole("rowheader")).toHaveText([
+    "To review1",
+    "Needs attention2",
+    "Waiting for the author1",
+    "Running2",
+  ]);
+  // Each cell has its column: the run, the progress, the result, and the age.
+  const review = getRunRows(getRunGroup(page, "To review"));
+  await expect(review).toHaveCount(1);
+  await expect(review.getByRole("cell").nth(0)).toContainText("#7753 · attempt 2");
   await expect(review.getByRole("img", { name: "0 approved, 0 rejected, 24 open" })).toBeVisible();
-  const running = page.getByRole("group", { name: "Running" });
-  await expect(running.getByRole("link")).toHaveText([
-    // A run with no pull request has its kind one time, with its commit.
-    /^main 0123456.*Capturing$/,
-    // A row with no title has the number as its label, one time.
-    /^#7755.*Comparing$/,
-  ]);
-  await expect(running.getByRole("link").nth(1)).not.toContainText("Pull request");
-  const attention = page.getByRole("group", { name: "Needs attention" });
-  await expect(attention.getByRole("link")).toHaveText([
-    /^Forced colors#7748.*Failed$/,
-    /^merge queue 0123456.*Rerun needed$/,
-  ]);
-  await expect(page.getByRole("heading", { level: 2 })).toHaveText([
-    "Add a loading state to Button",
-    "Running",
-    "Needs attention",
-  ]);
+  await expect(review.getByRole("cell").nth(2)).toHaveText("24 changes");
+  await expect(review.getByRole("cell").nth(3)).toHaveText("23 min ago");
+  const attention = getRunRows(getRunGroup(page, "Needs attention"));
+  await expect(attention).toHaveCount(2);
+  await expect(attention.nth(0).getByRole("link")).toHaveAccessibleName(
+    "Failed: Forced colors, #7748",
+  );
+  await expect(attention.nth(0).getByRole("cell").nth(2)).toHaveText("Failed");
+  // A run with no pull request has its kind one time, with its commit.
+  await expect(attention.nth(1).getByRole("link")).toHaveAccessibleName(
+    "Rerun needed: Merge queue 0123456",
+  );
+  // A run whose open changes are all rejected waits for a commit, not for a review.
+  const waiting = getRunRows(getRunGroup(page, "Waiting for the author"));
+  await expect(waiting).toHaveCount(1);
+  await expect(waiting.getByRole("link")).toHaveAccessibleName(
+    "Rejected: Change the radius of Dialog, #7752",
+  );
+  await expect(waiting.getByRole("cell").nth(2)).toHaveText("2 rejected");
+  const running = getRunRows(getRunGroup(page, "Running"));
+  await expect(running).toHaveCount(2);
+  await expect(running.nth(0).getByRole("link")).toHaveAccessibleName("Capturing: Main 0123456");
+  // A row with no title has the number as its label, one time.
+  await expect(running.nth(1).getByRole("link")).toHaveAccessibleName(
+    "Comparing: Pull request #7755",
+  );
+  expect((await running.nth(1).innerText()).match(/7755/g)).toHaveLength(1);
   // The page has no toolbar: each control of the main area opens a run.
   await expect(page.getByRole("main").getByRole("button")).toHaveCount(0);
+});
+
+test("the Queue with no run to review says so over the runs that wait for others", async ({
+  page,
+}) => {
+  await openQueue(page, [author]);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Nothing to review now");
+  await expect(getRunRows(getRunGroup(page, "Waiting for the author"))).toHaveCount(1);
+  await expect(page.getByRole("article")).toHaveCount(0);
+  // The badge of the header counts the runs of the heading.
+  await expect(page.getByRole("link", { name: "Queue", exact: true })).toBeVisible();
+});
+
+test("the Queue does not scroll sideways on a narrow page, and a row keeps its facts", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const title = "Move Tooltip closer to its anchor when the arrow is hidden".repeat(3);
+  await openQueue(page, [next, { ...second, title }, { ...author, title }]);
+  const row = getRunRows(getRunGroup(page, "To review"));
+  // A table with no room for its columns has the facts of a run below its title.
+  // The hidden columns still have their text.
+  const facts = row.getByRole("cell").first();
+  await expect(facts.getByText("#7753", { exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(facts.getByText("24 changes", { exact: true })).toBeInViewport({ ratio: 1 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+// A cell of a hidden column is not in the row, so its header must go too.
+test("the run table has a header for each cell of a row at each width", async ({ page }) => {
+  await openQueue(page, [
+    run("run-1", { pullRequestNumber: 7751 }),
+    run("run-2", { pullRequestNumber: 7752 }),
+  ]);
+  const table = page.getByRole("table");
+  const row = table.getByRole("row").filter({ has: page.getByRole("link", { name: /7752/ }) });
+  for (const [width, names] of [
+    [1440, ["Run", "Review progress", "Result", "Age", "Action"]],
+    [760, ["Run", "Result", "Age", "Action"]],
+    [390, ["Run", "Age"]],
+  ] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(table.getByRole("columnheader")).toHaveText([...names]);
+    await expect(row.getByRole("cell")).toHaveCount(names.length);
+  }
 });
 
 test("each time of the Queue has the date and the time for a machine", async ({ page }) => {
@@ -207,7 +273,7 @@ test("a next run with no title has its kind and its number as the heading", asyn
   await openQueue(page, [run("run-old", { pullRequestNumber: 7754, pending: 1 })]);
   const card = page.getByRole("article", { name: "Pull request #7754" });
   await expect(card).toBeVisible();
-  await expect(card).toContainText("1 change");
+  await expect(card.getByRole("link", { name: "Review 1 change", exact: true })).toBeVisible();
   // The number shows one time: the heading has it, so the card has no link for it.
   expect((await card.innerText()).match(/7754/g)).toHaveLength(1);
   await expect(card.getByRole("link", { name: /Pull request/ })).toHaveCount(0);
@@ -219,24 +285,23 @@ test("a next run of the main branch has its kind and its commit one time", async
   const card = page.getByRole("article", { name: "Main 0123456" });
   await expect(card).toBeVisible();
   expect((await card.innerText()).match(/0123456/g)).toHaveLength(1);
-  await expect(card.getByRole("link")).toHaveText(["Review"]);
+  await expect(card.getByRole("link")).toHaveText(["Review 2 changes"]);
 });
 
-test("the Queue with no run says that each run is reviewed, with the baseline", async ({
-  page,
-}) => {
+test("the Queue with no run says that each run is reviewed", async ({ page }) => {
   await openQueue(page, []);
-  await expect(page.getByRole("heading", { name: "All reviewed", level: 2 })).toBeVisible();
-  await expect(page.getByRole("main")).toContainText("Baseline 412");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Everything is reviewed");
   await page.getByRole("link", { name: "Open History" }).click();
   await expect.poll(() => location(page)).toBe("/history");
 });
 
 test("the Queue with no baseline links to the setup guide", async ({ page }) => {
   await openQueue(page, [], 0);
-  await expect(page.getByRole("heading", { name: "No baseline yet", level: 2 })).toBeVisible();
-  await expect(page.getByRole("main")).toContainText("The first full run on main creates it");
-  const guide = page.getByRole("link", { name: "Setup guide" });
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Waiting for the first capture");
+  await expect(page.getByRole("main")).toContainText(
+    "The first full run on main becomes the baseline.",
+  );
+  const guide = page.getByRole("link", { name: "Read the setup guide" });
   await expect(guide).toHaveAttribute(
     "href",
     "https://github.com/ariakit/visonaut#capture-and-submit",

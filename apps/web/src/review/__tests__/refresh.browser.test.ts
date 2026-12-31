@@ -70,6 +70,12 @@ async function serveRunList(page: Page, first: ReturnType<typeof run>[]): Promis
 
 const minute = 60_000;
 
+/** The notice over a list that a failed refresh kept. */
+function getStaleNotice(page: Page) {
+  const notices = page.getByRole("main").getByRole("status");
+  return notices.filter({ hasText: "This is the list of" });
+}
+
 /**
  * Waits for the next frame of the page. After the clock moved, a request of
  * a timer is then in the count, so an absence of a request is a real absence.
@@ -108,7 +114,7 @@ test("the run list reads again each 15 seconds while a run is capturing or compa
   // The run ends its comparison: the list has it in the next read.
   server.setRuns([run("Dialog focus", "needs-review")]);
   await page.clock.fastForward(15_000);
-  await expect(page.getByRole("link", { name: "Review", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Review 2 changes", exact: true })).toBeVisible();
   expect(server.reads()).toBe(2);
   // No run is in progress now, so the next read is a minute later.
   await page.clock.fastForward(15_000);
@@ -150,29 +156,30 @@ for (const [name, status, sentence] of [
     await expect(page.getByRole("heading", { name: "Dialog focus" })).toBeVisible();
     server.setStatus(status);
     await page.clock.fastForward(minute);
-    const band = page
-      .getByRole("main")
-      .getByRole("status")
-      .filter({ hasText: "Could not refresh" });
-    await expect(band).toHaveText("Could not refresh runs");
+    const notice = getStaleNotice(page);
+    await expect(notice).toContainText("This is the list of 1 min ago");
+    await expect(notice).toContainText(sentence);
     // The list and the header stay.
     await expect(page.getByRole("heading", { name: "Dialog focus" })).toBeVisible();
-    await expect(page.getByRole("banner")).toContainText("@octo-maintainer");
-    const main = page.getByRole("main");
-    await expect(main).toContainText(`list of 1 min ago · ${sentence}`);
-    // The age grows with each failed read.
+    await expect(page.getByRole("button", { name: "Account menu, octo-maintainer" })).toBeVisible();
+    // The age grows with each failed read. The notice is a live region, and a
+    // screen reader says it one time and not again for each new age.
     await page.clock.fastForward(2 * minute);
-    await expect(main).toContainText(`list of 3 min ago · ${sentence}`);
-    // History has the same list and the same band.
+    await expect(notice).toContainText("This is the list of 3 min ago");
+    await expect(notice.getByText("3 min ago", { exact: true })).toHaveAttribute(
+      "aria-live",
+      "off",
+    );
+    // History has the same list and the same notice.
     await page.getByRole("link", { name: "History", exact: true }).click();
     await expect(page.getByRole("main").getByRole("link")).toContainText(["Dialog focus"]);
-    await expect(page.getByRole("main")).toContainText("Could not refresh runs");
-    // A read that succeeds removes the band.
+    await expect(notice).toBeVisible();
+    // A read that succeeds removes the notice.
     server.setStatus(200);
     server.setRuns([run("Menu arrow keys", "needs-review")]);
     await page.getByRole("button", { name: "Try again" }).click();
     await expect(page.getByRole("main").getByRole("link")).toContainText(["Menu arrow keys"]);
-    await expect(page.getByRole("main")).not.toContainText("Could not refresh runs");
+    await expect(notice).toHaveCount(0);
   });
 }
 
@@ -185,10 +192,12 @@ test("a refresh that gets a 403 replaces the kept list with the no access screen
   await expect(page.getByRole("heading", { name: "Dialog focus" })).toBeVisible();
   server.setStatus(503);
   await page.clock.fastForward(minute);
-  await expect(page.getByRole("main")).toContainText("Could not refresh runs");
+  await expect(getStaleNotice(page)).toBeVisible();
   server.setStatus(403);
   await page.clock.fastForward(minute);
-  await expect(page.getByRole("heading", { name: "No write access" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "octo-maintainer has no write access" }),
+  ).toBeVisible();
   await expect(page.getByRole("heading", { name: "Dialog focus" })).toHaveCount(0);
   // The no access page asks for nothing at an interval.
   const reads = server.reads();
@@ -233,7 +242,7 @@ test("a read that takes longer than the interval is not stopped by the next inte
   runs = [run("Dialog focus", "needs-review")];
   hold = false;
   release();
-  await expect(page.getByRole("link", { name: "Review", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Review 2 changes", exact: true })).toBeVisible();
   await page.clock.fastForward(minute);
   await expect.poll(() => reads).toBe(3);
   expect(aborted).toBe(0);
@@ -269,7 +278,7 @@ test("a read that gets no answer ends at the limit, and the interval reads again
   await expect(page.getByRole("link", { name: /Dialog focus/ })).toBeVisible();
 });
 
-test("Try again moves the focus to the content when the band goes away", async ({ page }) => {
+test("Try again moves the focus to the content when the notice goes away", async ({ page }) => {
   await page.clock.install();
   const server = await serveRunList(page, [run("Dialog focus", "needs-review")]);
   await page.goto(entry("/"));
@@ -278,7 +287,7 @@ test("Try again moves the focus to the content when the band goes away", async (
   await page.clock.fastForward(minute);
   const tryAgain = page.getByRole("button", { name: "Try again" });
   await tryAgain.focus();
-  // A read that fails again keeps the band and the focus on its button.
+  // A read that fails again keeps the notice and the focus on its button.
   await page.keyboard.press("Enter");
   await expect.poll(() => server.reads()).toBe(3);
   await expect(tryAgain).toBeFocused();
@@ -302,7 +311,7 @@ test("a later refresh that works does not move the focus after a Try again that 
   await page.clock.fastForward(minute);
   const tryAgain = page.getByRole("button", { name: "Try again" });
   await tryAgain.focus();
-  // A read that fails again keeps the band.
+  // A read that fails again keeps the notice.
   await page.keyboard.press("Enter");
   await expect.poll(() => server.reads()).toBe(3);
   // The interval starts no read while a read has no answer, so wait for this one.
@@ -331,7 +340,7 @@ test("a refresh that gets a 401 replaces the kept list with the sign-in", async 
   await expect(page.getByRole("heading", { name: "Dialog focus" })).toBeVisible();
   server.setStatus(503);
   await page.clock.fastForward(minute);
-  await expect(page.getByRole("main")).toContainText("Could not refresh runs");
+  await expect(getStaleNotice(page)).toBeVisible();
   server.setStatus(401);
   await page.clock.fastForward(minute);
   await expect(page.getByRole("button", { name: "Sign in with GitHub" })).toBeVisible();
@@ -353,18 +362,18 @@ test("a failed refresh after a document that carried the run list keeps that lis
   await expect(page.getByRole("heading", { name: "Dialog focus" })).toBeVisible();
   server.setStatus(503);
   await page.clock.fastForward(minute);
-  await expect(page.getByRole("main")).toContainText("Could not refresh runs");
+  await expect(getStaleNotice(page)).toBeVisible();
   await expect(page.getByRole("heading", { name: "Dialog focus" })).toBeVisible();
 });
 
-test("a first read that fails shows the error band and reads again at the interval", async ({
+test("a first read that fails shows the error and reads again at the interval", async ({
   page,
 }) => {
   await page.clock.install();
   const server = await serveRunList(page, [run("Dialog focus", "needs-review")]);
   server.setStatus(503);
   await page.goto(entry("/"));
-  await expect(page.getByRole("alert")).toHaveText("Could not load runs");
+  await expect(page.getByRole("alert")).toContainText("The runs did not load");
   server.setStatus(200);
   await page.clock.fastForward(minute);
   await expect(page.getByRole("heading", { name: "Dialog focus" })).toBeVisible();

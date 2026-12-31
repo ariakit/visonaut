@@ -66,14 +66,17 @@ async function serve(page: Page, first: unknown): Promise<Server> {
   };
 }
 
-/** The live region of the page. The header and a band have their own. */
+/** The live region of the page. The header and a notice have their own. */
 function liveRegion(page: Page) {
   return page.getByRole("main").locator("span[role=status].sr-only").first();
 }
 
 /** The element with the time of the newest read that the page has. */
 function readTime(page: Page) {
-  return page.getByRole("region", { name: "Service health" }).locator("time").first();
+  return page
+    .getByRole("main")
+    .locator("time")
+    .filter({ hasText: /^Checked / });
 }
 
 /**
@@ -90,8 +93,15 @@ function alertHeading(page: Page, name: string) {
   return page.getByRole("heading", { name, level: 2 });
 }
 
-function alertButton(page: Page, name: string) {
-  return page.getByRole("button", { name: new RegExp(name) });
+/** One alert of the list, with its time, what to do, and its record. */
+function alertItem(page: Page, name: string) {
+  const items = page.getByRole("list", { name: "Alerts" }).getByRole("listitem");
+  return items.filter({ has: page.getByRole("heading", { name, level: 2 }) });
+}
+
+/** The link to the operations guide in one alert. */
+function guideLink(page: Page, name: string) {
+  return alertItem(page, name).getByRole("link", { name: "Open the guide" });
 }
 
 test.beforeEach(async ({ page }) => {
@@ -104,27 +114,34 @@ test("a healthy service shows the verdict, the three meters, and the time of the
   await serve(page, status());
   await page.goto(path);
   await expect(page.getByRole("heading", { name: "All systems normal", level: 1 })).toBeVisible();
-  await expect(page.getByRole("heading", { level: 2 })).toHaveCount(0);
-  await expect(page.getByRole("region", { name: "Database" })).toContainText(
-    "1,612.4 of 2,048 MiB",
-  );
-  await expect(page.getByRole("region", { name: "Database" })).toContainText("Warns at 1,536 MiB");
-  await expect(page.getByRole("region", { name: "Captures" })).toContainText("3 of 5 running");
-  await expect(page.getByRole("region", { name: "Largest run" })).toContainText("1,840 of 11,000");
-  await expect(page.getByRole("progressbar", { name: "Largest run" })).toHaveAttribute(
-    "aria-valuetext",
-    "1,840 of 11,000 screenshots",
-  );
-  const sampled = page.getByText("Database and captures sampled");
-  await expect(sampled).toContainText("4 min ago");
-  await expect(sampled.locator("time")).toHaveAttribute(
+  // There is no alert, so the capacity is the one part below the verdict.
+  await expect(page.getByRole("heading", { level: 2 })).toHaveText(["Capacity"]);
+  await expect(page.getByRole("list", { name: "Alerts" })).toHaveCount(0);
+  const region = page.getByRole("region", { name: "Capacity" });
+  await expect(region).toContainText("1,612.4 of 2,048 MiB");
+  await expect(region).toContainText("3 of 5 at once");
+  await expect(region).toContainText("1,840 of 11,000 screenshots");
+  // Each meter has its numbers, and the value where it warns.
+  const meters = {
+    "Database size": "1,612.4 of 2,048 MiB. Warns at 1,536 MiB",
+    "Captures in progress": "3 of 5 at once",
+    "Largest run": "1,840 of 11,000 screenshots. Warns at 9,900",
+  };
+  await expect(region.getByRole("progressbar")).toHaveCount(3);
+  for (const [name, value] of Object.entries(meters)) {
+    await expect(region.getByRole("progressbar", { name })).toHaveAttribute(
+      "aria-valuetext",
+      value,
+    );
+  }
+  await expect(region).toContainText("Measured 4 min ago");
+  await expect(region.locator("time")).toHaveAttribute(
     "datetime",
     new Date(now - 4 * minute).toISOString(),
   );
-  // The page has no refresh button and no intro text.
-  await expect(page.getByRole("main").getByRole("button")).toHaveCount(1);
-  await page.getByRole("button", { name: "More info" }).click();
-  await expect(page.getByRole("dialog")).toContainText("No notifications are sent.");
+  // The page has no refresh button: it says when it reads again.
+  await expect(page.getByRole("main").getByRole("button")).toHaveCount(0);
+  await expect(page.getByRole("main")).toContainText("Checked now, and again each minute");
 });
 
 test("each alert is a heading of level 2 with its record, its time, and what to do", async ({
@@ -141,29 +158,24 @@ test("each alert is a heading of level 2 with its record, its time, and what to 
     ]),
   );
   await page.goto(path);
-  await expect(page.getByRole("heading", { name: "1 alert", level: 1 })).toBeVisible();
-  const heading = alertHeading(page, "A comparison could not finish");
-  await expect(heading).toBeVisible();
-  // The row has the start of the identifier and the age. The full values are in the titles.
-  await expect(heading).toContainText("4f0c2a9e");
-  await expect(heading.locator("time")).toHaveText("2 min");
-  await expect(heading.locator("time")).toHaveAttribute(
+  await expect(page.getByRole("heading", { name: "1 alert is open", level: 1 })).toBeVisible();
+  const item = alertItem(page, "A comparison could not finish");
+  await expect(item).toBeVisible();
+  // The item has the age. The full time is in its title.
+  await expect(item).toContainText("Last seen 2 min ago");
+  await expect(item.locator("time")).toHaveText("2 min ago");
+  await expect(item.locator("time")).toHaveAttribute(
     "datetime",
     new Date(now - 2 * minute).toISOString(),
   );
-  const button = alertButton(page, "A comparison could not finish");
-  await expect(button).toHaveAttribute("aria-expanded", "false");
-  await button.focus();
-  await page.keyboard.press("Enter");
-  await expect(button).toHaveAttribute("aria-expanded", "true");
-  const main = page.getByRole("main");
-  await expect(main).toContainText("The service could not complete this comparison.");
-  await expect(main).toContainText("First seen");
-  await expect(main).toContainText(
+  await expect(item.locator("time")).toHaveAttribute("title", /2026/);
+  await expect(item).toContainText("The service could not complete this comparison.");
+  await expect(item).toContainText("First seen");
+  await expect(item).toContainText(
     "comparison-finalization · finalization-failed · 4f0c2a9e-7d1b-4c58-9a3e-2b6f8d1c5e70",
   );
   // The guide has no procedure for this alert, so the alert has no link to it.
-  await expect(main.getByRole("link")).toHaveCount(0);
+  await expect(guideLink(page, "A comparison could not finish")).toHaveCount(0);
 });
 
 for (const [kind, code, title, part] of [
@@ -178,12 +190,8 @@ for (const [kind, code, title, part] of [
   test(`the alert ${kind}: ${code} links to its procedure in the guide`, async ({ page }) => {
     await serve(page, status([alert(kind, code, "31415926535")]));
     await page.goto(path);
-    await alertButton(page, title).click();
-    await expect(page.getByRole("link", { name: "Open guide" })).toHaveAttribute(
-      "href",
-      `${guide}#${part}`,
-    );
-    await expect(page.getByRole("main")).toContainText(`${kind} · ${code} · 31415926535`);
+    await expect(guideLink(page, title)).toHaveAttribute("href", `${guide}#${part}`);
+    await expect(alertItem(page, title)).toContainText(`${kind} · ${code} · 31415926535`);
   });
 }
 
@@ -198,15 +206,14 @@ for (const [code, action, guidePart] of [
   ["recovery-unavailable", "retries delivery recovery automatically", null],
 ] as const) {
   test(`the webhook alert ${code} has the words of its code`, async ({ page }) => {
+    const title = "GitHub webhook delivery needs attention";
     await serve(page, status([alert("upstream-webhook", code)]));
     await page.goto(path);
-    await alertButton(page, "GitHub webhook delivery needs attention").click();
-    await expect(page.getByRole("main")).toContainText(action);
-    const guideLink = page.getByRole("link", { name: "Open guide" });
+    await expect(alertItem(page, title)).toContainText(action);
     if (guidePart) {
-      await expect(guideLink).toHaveAttribute("href", `${guide}#${guidePart}`);
+      await expect(guideLink(page, title)).toHaveAttribute("href", `${guide}#${guidePart}`);
     } else {
-      await expect(guideLink).toHaveCount(0);
+      await expect(guideLink(page, title)).toHaveCount(0);
     }
   });
 }
@@ -222,12 +229,13 @@ test("the alert of a failed step names the step, and an unknown kind gets genera
     ]),
   );
   await page.goto(path);
-  await expect(page.getByRole("heading", { level: 2 })).toHaveText([
-    /The promotion step failed/,
-    /A service alert needs attention/,
+  await expect(page.getByRole("list", { name: "Alerts" }).getByRole("heading")).toHaveText([
+    "The promotion step failed",
+    "A service alert needs attention",
   ]);
-  await alertButton(page, "A service alert needs attention").click();
-  await expect(page.getByRole("main")).toContainText("backup · backup-failed · 2026-09-22T00Z");
+  await expect(alertItem(page, "A service alert needs attention")).toContainText(
+    "backup · backup-failed · 2026-09-22T00Z",
+  );
 });
 
 test("a capacity sample that is 20 minutes old shows the warning of a late scheduler", async ({
@@ -235,15 +243,13 @@ test("a capacity sample that is 20 minutes old shows the warning of a late sched
 }) => {
   await serve(page, status([], { capacity: capacity(20) }));
   await page.goto(path);
-  await expect(page.getByRole("heading", { name: "1 alert", level: 1 })).toBeVisible();
-  const heading = alertHeading(page, "The scheduled pass is late");
-  await expect(heading).toBeVisible();
-  await expect(heading.locator("time")).toHaveText("20 min");
-  await expect(page.getByText("Database and captures sampled")).toContainText("20 min ago");
-  await alertButton(page, "The scheduled pass is late").click();
-  await expect(page.getByRole("main")).toContainText(
+  await expect(page.getByRole("heading", { name: "1 alert is open", level: 1 })).toBeVisible();
+  const item = alertItem(page, "The scheduled pass is late");
+  await expect(item.locator("time")).toHaveText("20 min ago");
+  await expect(item).toContainText(
     "no pass reported that it could not measure the database. The scheduler can be stopped.",
   );
+  await expect(page.getByRole("region", { name: "Capacity" })).toContainText("Measured 20 min ago");
 });
 
 test("a pass that could not measure the database is not a late scheduler", async ({ page }) => {
@@ -252,7 +258,7 @@ test("a pass that could not measure the database is not a late scheduler", async
   failure.lastSeenAt = now - 3 * minute;
   await serve(page, status([failure], { capacity: capacity(40) }));
   await page.goto(path);
-  await expect(page.getByRole("heading", { name: "1 alert", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "1 alert is open", level: 1 })).toBeVisible();
   await expect(alertHeading(page, "Database capacity needs attention")).toBeVisible();
   await expect(alertHeading(page, "The scheduled pass is late")).toHaveCount(0);
 });
@@ -270,32 +276,27 @@ test("a capacity sample that is 10 minutes old shows no warning", async ({ page 
   await serve(page, status([], { capacity: capacity(10) }));
   await page.goto(path);
   await expect(page.getByRole("heading", { name: "All systems normal", level: 1 })).toBeVisible();
-  await expect(page.getByText("Database and captures sampled")).toContainText("10 min ago");
+  await expect(page.getByRole("region", { name: "Capacity" })).toContainText("Measured 10 min ago");
 });
 
 test("a review task in the state dead shows its line", async ({ page }) => {
   await serve(page, status([], { deadReviewTasks: { count: 1, newestAt: now - 3 * 60 * minute } }));
   await page.goto(path);
-  const heading = alertHeading(page, "1 review decision failed");
-  await expect(heading).toBeVisible();
-  await expect(heading.locator("time")).toHaveText("3 h");
-  await alertButton(page, "1 review decision failed").click();
-  await expect(page.getByRole("main")).toContainText(
-    "The reviewer must open the run and decide again.",
-  );
+  const item = alertItem(page, "1 review decision failed");
+  await expect(item.locator("time")).toHaveText("3 h ago");
+  await expect(item).toContainText("The reviewer must open the run and decide again.");
 });
 
 test("a run near the screenshot limit shows its line and a warning meter", async ({ page }) => {
   await serve(page, status([], { captures: { runId: "run-9", count: 10450, limit: 11000 } }));
   await page.goto(path);
-  const heading = alertHeading(page, "A run is near the screenshot limit");
-  await expect(heading).toContainText("run-9");
-  await expect(page.getByRole("region", { name: "Largest run" })).toContainText("10,450 of 11,000");
-  await expect(page.getByRole("region", { name: "Largest run" })).toContainText(
-    "Warns at 9,900 screenshots",
+  const item = alertItem(page, "A run is near the screenshot limit");
+  await expect(item).toContainText("run-9");
+  await expect(item).toContainText("10,450 of 11,000 screenshots");
+  await expect(page.getByRole("progressbar", { name: "Largest run" })).toHaveAttribute(
+    "aria-valuetext",
+    "10,450 of 11,000 screenshots. Warns at 9,900",
   );
-  await alertButton(page, "A run is near the screenshot limit").click();
-  await expect(page.getByRole("main")).toContainText("10,450 of 11,000 screenshots");
 });
 
 test("a bad capacity block does not hide the alerts", async ({ page }) => {
@@ -306,13 +307,14 @@ test("a bad capacity block does not hide the alerts", async ({ page }) => {
     }),
   );
   await page.goto(path);
-  await expect(page.getByRole("heading", { name: "2 alerts", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "2 alerts are open", level: 1 })).toBeVisible();
   await expect(alertHeading(page, "A comparison could not finish")).toBeVisible();
-  await alertButton(page, "Part of the status could not be read").click();
-  await expect(page.getByRole("main")).toContainText("This page could not read the capacity");
+  await expect(alertItem(page, "Part of the status could not be read")).toContainText(
+    "This page could not read the capacity",
+  );
   // The meters of the capacity are gone, and the read of the largest run stays.
-  await expect(page.getByRole("region", { name: "Database" })).toHaveCount(0);
-  await expect(page.getByRole("region", { name: "Largest run" })).toBeVisible();
+  await expect(page.getByRole("progressbar", { name: "Largest run" })).toBeVisible();
+  await expect(page.getByRole("progressbar", { name: "Database size" })).toHaveCount(0);
 });
 
 test("an answer with no capacity, no failed decisions, and no capture count is healthy", async ({
@@ -362,7 +364,7 @@ test("the page says its state one time, and each change of a refresh one time", 
     ]),
   });
   await page.clock.fastForward(minute);
-  await expect(alertHeading(page, "A GitHub check needs attention")).toContainText("check-2");
+  await expect(alertItem(page, "A GitHub check needs attention")).toContainText("check-2");
   await expect(region).toHaveText(
     "Status: 1 new alert. A GitHub check needs attention. Now 2 alerts.",
   );
@@ -433,26 +435,26 @@ test("an old alert that enters a cut list is not said as a new alert", async ({ 
   );
 });
 
-test("a refresh keeps the focus and the open state of an alert that stays", async ({ page }) => {
-  const kept = alert("comparison-finalization", "finalization-failed");
-  const server = await serve(page, status([kept, alert("check-delivery", "exhausted", "check-1")]));
+test("a refresh keeps the focus in an alert that stays", async ({ page }) => {
+  const kept = alert("check-delivery", "ambiguous", "check-1");
+  const closed = alert("comparison-finalization", "finalization-failed");
+  const server = await serve(page, status([closed, kept]));
   await page.goto(path);
-  const button = alertButton(page, "A comparison could not finish");
-  await button.click();
-  await expect(button).toBeFocused();
+  await expect(page.getByRole("heading", { name: "2 alerts are open", level: 1 })).toBeVisible();
+  const link = guideLink(page, "A GitHub check needs attention");
+  await link.focus();
   server.answer({ json: status([kept]) });
   await page.clock.fastForward(minute);
-  await expect(page.getByRole("heading", { name: "1 alert", level: 1 })).toBeVisible();
-  await expect(button).toBeFocused();
-  await expect(button).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByRole("heading", { name: "1 alert is open", level: 1 })).toBeVisible();
+  await expect(link).toBeFocused();
 });
 
 test("the focus stays in the page when a refresh closes the alert that has it", async ({
   page,
 }) => {
-  const server = await serve(page, status([alert("check-delivery", "exhausted", "check-1")]));
+  const server = await serve(page, status([alert("check-delivery", "ambiguous", "check-1")]));
   await page.goto(path);
-  await alertButton(page, "A GitHub check needs attention").focus();
+  await guideLink(page, "A GitHub check needs attention").focus();
   server.answer({ json: status() });
   await page.clock.fastForward(minute);
   await expect(page.getByRole("heading", { name: "All systems normal", level: 1 })).toBeVisible();
@@ -462,7 +464,7 @@ test("the focus stays in the page when a refresh closes the alert that has it", 
   ).toBe(true);
 });
 
-test("a failed refresh keeps the alerts under a band, and Try again works with the keyboard", async ({
+test("a failed refresh keeps the alerts under a notice, and Try again works with the keyboard", async ({
   page,
 }) => {
   const good = status([alert("comparison-finalization", "finalization-failed")]);
@@ -476,28 +478,29 @@ test("a failed refresh keeps the alerts under a band, and Try again works with t
     },
   });
   await page.clock.fastForward(minute);
-  // The title of the band has the role. The detail is beside it.
-  const band = page.getByRole("status").filter({ hasText: "Could not refresh the status" });
-  await expect(band).toBeVisible();
-  await expect(page.getByRole("main")).toContainText(
-    "status of 1 min ago · The service is temporarily unavailable.",
-  );
+  const notice = page.getByRole("status").filter({ hasText: "This is the status of 1 min ago" });
+  await expect(notice).toContainText("The service is temporarily unavailable.");
+  await expect(notice).toContainText("Reference: af4a9c01-3e33-4faa-903c-31c1b20d2bac");
+  // The notice is a live region. A screen reader says it one time, and not
+  // again for each new age or for the words of the button.
+  await expect(notice.getByText("1 min ago", { exact: true })).toHaveAttribute("aria-live", "off");
+  await expect(notice.getByRole("button").locator("..")).toHaveAttribute("aria-live", "off");
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(alertHeading(page, "A comparison could not finish")).toBeVisible();
-  // The band says the failure, so the live region of the page says nothing new.
+  // The notice says the failure, so the live region of the page says nothing new.
   await expect(liveRegion(page)).toHaveText("Status: 1 alert.");
   server.answer({ json: good });
   await page.getByRole("button", { name: "Try again" }).focus();
   await page.keyboard.press("Enter");
-  await expect(band).toHaveCount(0);
-  // The band and its button are gone, and the focus stays in the page.
+  await expect(notice).toHaveCount(0);
+  // The notice and its button are gone, and the focus stays in the page.
   await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).not.toBe("BODY");
   expect(
     await page.evaluate(() => document.querySelector("main")?.contains(document.activeElement)),
   ).toBe(true);
 });
 
-test("a failed first read shows a band with the cause and the reference over the shape of the page", async ({
+test("a failed first read shows the cause and the reference, and Try again shows the status", async ({
   page,
 }) => {
   const server = await serve(page, undefined);
@@ -508,24 +511,22 @@ test("a failed first read shows a band with the cause and the reference over the
     },
   });
   await page.goto(path);
-  await expect(page.getByRole("heading", { name: "Status", level: 1 })).toBeAttached();
-  const band = page.getByRole("alert");
-  await expect(band).toHaveText("Could not load the status");
-  await expect(page.getByRole("main")).toContainText("The service is temporarily unavailable.");
-  await expect(
-    page.getByRole("button", { name: /af4a9c01-3e33-4faa-903c-31c1b20d2bac/ }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Status", level: 1 })).toBeVisible();
+  const notice = page.getByRole("alert");
+  await expect(notice).toContainText("The status did not load");
+  await expect(notice).toContainText("The service is temporarily unavailable.");
+  await expect(notice).toContainText("Reference: af4a9c01-3e33-4faa-903c-31c1b20d2bac");
   server.answer({ json: status() });
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByRole("heading", { name: "All systems normal", level: 1 })).toBeVisible();
-  await expect(band).toHaveCount(0);
+  await expect(notice).toHaveCount(0);
 });
 
 test("an alert list with an unknown form is a failed read", async ({ page }) => {
   await serve(page, { events: [{ kind: 1 }], hasMore: false, checkedAt: now });
   await page.goto(path);
-  await expect(page.getByRole("alert")).toHaveText("Could not load the status");
-  await expect(page.getByRole("main")).toContainText(
+  await expect(page.getByRole("alert")).toContainText("The status did not load");
+  await expect(page.getByRole("alert")).toContainText(
     "The service did not return the expected status.",
   );
 });

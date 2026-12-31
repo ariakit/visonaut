@@ -26,11 +26,6 @@ export function formatCheckAge(timestamp: number, now: number) {
   return formatRelativeTime(timestamp, now);
 }
 
-/** `12 min`, `3 h`, `2 d`: a relative time for a column, without `ago`. */
-export function formatAge(timestamp: number, now = Date.now()) {
-  return formatRelativeTime(timestamp, now).replace(/ ago$/, "");
-}
-
 // A delivery or run identifier is a UUID. Its first block tells two apart.
 const uuidStart = /^[0-9a-f]{8}-[0-9a-f]{4}-/;
 

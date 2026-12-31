@@ -48,7 +48,9 @@ test("the Queue shows the preview run with a current date", async ({ page }) => 
 test("the History shows the preview run with a current date", async ({ page }) => {
   await servePreview(page);
   await open(page, "/history");
-  const row = page.getByRole("link", { name: /Dialog review example/ });
+  const row = page
+    .getByRole("row")
+    .filter({ has: page.getByRole("link", { name: /: Dialog review example/ }) });
   await expect(row).toBeVisible();
   await expectCurrentDate(row.locator("time"));
   await expect(page.getByRole("main")).not.toContainText(/19(69|70)/);
@@ -62,9 +64,9 @@ test("the Status page shows the preview samples of the database and the captures
   await expect(page.getByRole("heading", { name: "All systems normal", level: 1 })).toBeVisible();
   const main = page.getByRole("main");
   await expect(main).toContainText("412.0 of 2,048 MiB");
-  await expect(main).toContainText("1 of 5 running");
+  await expect(main).toContainText("1 of 5 at once");
   await expect(main).toContainText("2 of 11,000");
-  await expect(main).toContainText("Database and captures sampled 2 min ago");
+  await expect(main).toContainText("Measured 2 min ago");
   // The sample of the preview is not late, and nothing in the page is an alert.
   await expect(main).not.toContainText("The scheduled pass is late");
   expect(paths).toEqual(["/api/operations"]);

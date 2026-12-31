@@ -138,11 +138,6 @@ export function getRunStateWords(run: ReviewModel["run"]): string | undefined {
 export interface RunResult {
   /** `All approved`, `2 rejected`, or `Nothing to review`. */
   title: string;
-  /**
-   * `Run state: Rejected. 9 changes in 3 screenshots: 7 approved, 2 rejected.`
-   * An earlier comparison has no run state, so its sentence has the counts only.
-   */
-  sentence: string;
   /** At least one change is rejected. */
   rejected: boolean;
 }
@@ -153,25 +148,9 @@ export interface RunResult {
  * verdict, so a run with one has no result: the stage shows the error.
  */
 export function getRunResult(model: ReviewModel): RunResult | null {
-  const progress = getRunProgress(model);
-  if (progress.phase !== "done") return null;
-  if (progress.failed) return null;
-  const words = getRunStateWords(model.run);
-  const state = words ? `Run state: ${words}. ` : "";
-  const { shares } = progress;
-  if (!shares) {
-    return {
-      title: "Nothing to review",
-      sentence: `${state}No screenshot changed from baseline ${model.baselineRevision}.`,
-      rejected: false,
-    };
-  }
-  const changes = formatCount(shares.total, "change");
-  const screenshots = formatCount(progress.screenshots, "screenshot");
-  const verdicts = `${formatCount(shares.approved)} approved, ${formatCount(shares.rejected)} rejected`;
-  return {
-    title: progress.label,
-    sentence: `${state}${changes} in ${screenshots}: ${verdicts}.`,
-    rejected: shares.rejected > 0,
-  };
+  const { phase, failed, shares, label } = getRunProgress(model);
+  if (phase !== "done") return null;
+  if (failed) return null;
+  if (!shares) return { title: "Nothing to review", rejected: false };
+  return { title: label, rejected: shares.rejected > 0 };
 }

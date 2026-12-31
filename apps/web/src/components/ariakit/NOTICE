@@ -1,7 +1,0 @@
-Ariakit UI components and recipes copied from ariakit/ariakit commit dce9723d3575c88ab038995e4993d7a1fce94afe.
-Source: https://github.com/ariakit/ariakit/tree/dce9723d3575c88ab038995e4993d7a1fce94afe/packages/ariakit-ui/src
-Copyright Diego Haz. Distributed under the MIT license in LICENSE.
-The copy is complete and unmodified, except that test files are omitted.
-LICENSE is the file packages/ariakit-tailwind/license of the same commit.
-styles/ui.css requires @ariakit/tailwind.
-Run `node tooling/ariakit-ui-copy.ts` to copy again, and `--check` to verify.

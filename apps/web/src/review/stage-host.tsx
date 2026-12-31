@@ -4,19 +4,18 @@
 // it reads the keys of the views from `useStageHost`.
 
 import { useEffect, useEffectEvent } from "react";
-import { Frame } from "../components/ariakit/components/frame.ariakit.react.tsx";
 import { Hourglass, TriangleAlert } from "lucide-react";
 import { canShowMode } from "../components/kit/bar/view-controls.tsx";
-import { ErrorBand, ErrorBandButton } from "../components/kit/error-band.tsx";
-import { formatCount, formatRatio } from "../components/kit/format.ts";
+import { EmptyState, Notice } from "../components/kit/notice.tsx";
 import { getChipState, StateChip, useLateLoad } from "../components/kit/stage/chip.tsx";
 import { ReviewStage } from "../components/kit/stage/stage.tsx";
-import { formatSize } from "../components/kit/stage/geometry.ts";
-import { getStageSubject, hasMaskLayer } from "../components/kit/stage/model.ts";
+import { hasMaskLayer } from "../components/kit/stage/model.ts";
 import { useStageView } from "../components/kit/stage/view.ts";
 import type { StageEngine } from "../components/kit/stage/view.ts";
 import { useStoredView } from "../components/kit/view-store.ts";
 import type { StoredView, ViewMode } from "../components/kit/view-types.ts";
+import { Button } from "../components/ui/button.tsx";
+import { Text } from "../components/ui/text.tsx";
 import type { ReviewModel, ReviewVariant } from "./model.ts";
 import { getClosedWords } from "./run-words.ts";
 import { noImageBytes, useEvidence } from "./use-evidence.ts";
@@ -27,7 +26,7 @@ export interface UseStageHostParams {
   variant: ReviewVariant | undefined;
   /** A new number loads the images again. */
   retry: number;
-  /** Gives a new `retry`, as Retry images does. */
+  /** Gives a new `retry`, as the button of a failed load does. */
   onRetry(): void;
 }
 
@@ -118,38 +117,20 @@ export interface StageHostProps {
 function terminalTitle(model: ReviewModel) {
   const closed = getClosedWords(model.run);
   if (closed) return closed;
-  if (model.run.status === "needs-recompare") return "Comparison needs fresh Submit";
-  return "Comparison failed";
+  if (model.run.status === "needs-recompare") return "The comparison is out of date";
+  return "The comparison failed";
 }
 
 function terminalMessage(model: ReviewModel) {
-  if (getClosedWords(model.run)) return "This run is closed. Its evidence cannot be reviewed.";
+  if (getClosedWords(model.run)) return "This run takes no more decisions.";
   switch (model.run.status) {
     case "needs-recompare":
-      return "This comparison is out of date. Run the trusted workflow again to submit a fresh comparison.";
+      return "Run the workflow again to compare the newest screenshots.";
     case "failed":
-      return "This capture or comparison failed. Its evidence cannot be reviewed.";
+      return "Run the workflow again. Nothing here can be reviewed.";
     default:
-      return "This comparison was invalidated. Its evidence cannot be reviewed.";
+      return "This comparison was replaced. Nothing here can be reviewed.";
   }
-}
-
-/**
- * The line of the pixel counts of a variant, or null without one. Only two
- * images of one size have a count: a size change says the two sizes, and an
- * added or a removed variant has no line.
- * @example
- * getPixelLine(variant) // "0.05% changed · 120 changed pixels"
- */
-export function getPixelLine(variant: ReviewVariant) {
-  const { reference, candidate, changedPixels, ratio } = variant;
-  if (!reference || !candidate) return null;
-  const resize = getStageSubject(variant).resize;
-  if (resize) return `Size changed · ${formatSize(resize.from)} → ${formatSize(resize.to)}`;
-  if (changedPixels == null) return null;
-  const count = formatCount(changedPixels, "changed pixel");
-  if (ratio == null) return count;
-  return `${formatRatio(ratio)} changed · ${count}`;
 }
 
 interface StageProblemProps {
@@ -164,7 +145,7 @@ interface StageProblemProps {
 /**
  * The error of the stage, for its status row: a stopped comparison, missing
  * or expired evidence, or an image that failed its checks. A failed load and
- * bytes that do not decode have Retry images.
+ * bytes that do not decode have the button Load the images again.
  */
 function StageProblem({ stage, model, variant, terminal, busy, onRetryImages }: StageProblemProps) {
   const { evidence } = stage;
@@ -179,31 +160,28 @@ function StageProblem({ stage, model, variant, terminal, busy, onRetryImages }: 
     title = "Image evidence unavailable";
   }
   return (
-    <ErrorBand
+    <Notice
       tone={terminal || expired ? "neutral" : "danger"}
       icon={expired ? Hourglass : TriangleAlert}
-      role={terminal || expired ? "status" : "alert"}
       title={title}
-      detail={
-        terminal ? (
-          <>
-            {terminalMessage(model)}
-            {variant.error && ` ${variant.error}`}
-          </>
-        ) : (
-          evidence.error
-        )
-      }
       action={
         retryImages && (
-          <ErrorBandButton disabled={busy} onClick={onRetryImages}>
-            Retry images
-          </ErrorBandButton>
+          <Button disabled={busy} onClick={onRetryImages}>
+            Load the images again
+          </Button>
         )
       }
-      // The band has a container query, so it needs a width of its own.
-      className="w-160 max-w-full"
-    />
+      className="w-140 max-w-full shadow-md"
+    >
+      {terminal ? (
+        <>
+          {terminalMessage(model)}
+          {variant.error && ` ${variant.error}`}
+        </>
+      ) : (
+        evidence.error
+      )}
+    </Notice>
   );
 }
 
@@ -224,7 +202,9 @@ export function StageHost({
   const loading = evidence.status === "loading" && !terminal;
   const late = useLateLoad(loading && variant.kind !== "pending", evidence.identity);
   let status = <StateChip state={getChipState(view.subject, late)} />;
-  if (terminal || evidence.status === "error") {
+  // The page says above the stage that a closed run takes no decision.
+  const closed = terminal && !!model.archived;
+  if ((terminal && !closed) || evidence.status === "error") {
     status = (
       <StageProblem
         stage={stage}
@@ -238,39 +218,41 @@ export function StageHost({
   } else if (variant.kind === "pending") {
     status = <StateChip state={{ kind: "comparing" }} />;
   }
+  const readOnly = variant.approveDisabledReason ?? variant.rejectDisabledReason;
   return (
     <section aria-label="Selected variant" tabIndex={-1} className="flex min-h-0 flex-1 flex-col">
-      {!model.archived && (variant.approveDisabledReason || variant.rejectDisabledReason) && (
-        <p className="text-xs ak-ink-60 px-3 py-2">
-          {variant.rejectDisabledReason ?? variant.approveDisabledReason}
-        </p>
+      {!model.archived && readOnly && (
+        <Text $ink={70} render={<p />} className="px-4 py-2">
+          {readOnly}
+        </Text>
       )}
       {model.evidenceState === "summary" ? (
-        <Frame $p={4} $layer $border>
-          <h3 className="text-sm font-semibold">
-            {model.imagesExpired ? "Image history expired" : "Closed review summary"}
-          </h3>
-          <p className="text-sm ak-ink-60 mt-2">{noImageBytes}</p>
-        </Frame>
+        <EmptyState
+          icon={Hourglass}
+          title={model.imagesExpired ? "The images are deleted" : "This review is closed"}
+          className="my-auto"
+        >
+          {noImageBytes}
+        </EmptyState>
       ) : (
-        <>
-          <div
-            className="review-evidence grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)]"
-            data-evidence={terminal ? "terminal" : evidence.status}
-          >
-            <ReviewStage
-              view={view}
-              name={variant.label}
-              mask={stored.mask}
-              images={evidence.images}
-              requestKey={evidence.identity}
-              onReport={evidence.report}
-              status={status}
-              aria-busy={evidence.status === "loading" || undefined}
-              className="min-h-80"
-            />
-          </div>
-        </>
+        <div
+          className="review-evidence grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)]"
+          data-evidence={terminal ? "terminal" : evidence.status}
+        >
+          <ReviewStage
+            view={view}
+            name={variant.label}
+            mask={stored.mask}
+            images={evidence.images}
+            requestKey={evidence.identity}
+            onReport={evidence.report}
+            status={status}
+            aria-busy={evidence.status === "loading" || undefined}
+            $layer="canvas"
+            $darken={1}
+            className="min-h-64"
+          />
+        </div>
       )}
     </section>
   );

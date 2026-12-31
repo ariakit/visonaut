@@ -3,8 +3,9 @@ import { Clock3, CloudOff } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ClientError, fetchOrFail, readFailure, readSuccess } from "../../client-error.ts";
 import { LiveRegion, useAnnouncement, useKeepFocus, useReadLoop } from "../../page-reads.tsx";
-import { ErrorBand, ErrorBandButton } from "../kit/error-band.tsx";
+import { Notice } from "../kit/notice.tsx";
 import { PageMain } from "../kit/shell.tsx";
+import { Button } from "../ui/button.tsx";
 import { readNotFoundRepository, readPullAnswer } from "./pull-data.ts";
 import type { PullRead } from "./pull-data.ts";
 import { WaitingPull, WaitingPullSkeleton } from "./waiting.tsx";
@@ -236,41 +237,42 @@ export function PullRequestPage({
     setStopped(false);
     setReload((value) => value + 1);
   };
+  const retryButton = (
+    <Button disabled={reading} accessibleWhenDisabled onClick={tryAgain}>
+      {reading ? "Trying again…" : "Try again"}
+    </Button>
+  );
   const repository = pull?.repository ?? failure?.repository ?? knownRepository;
   return (
     <PageMain maxWidth="48rem">
       {/* The live region and the content stay the same elements for each
           state, so the first sentence is said and the focus has a place. */}
       <LiveRegion announcement={announcement} />
-      <div ref={content} tabIndex={-1} className="grid min-w-0 gap-4 outline-none">
+      <div ref={content} tabIndex={-1} className="grid min-w-0 gap-8 outline-none">
         {!pull && !failure && (
           <div
             role="group"
             aria-busy="true"
             aria-label="Loading pull request"
-            className="grid min-w-0 gap-4"
+            className="grid min-w-0 gap-8"
           >
             <WaitingPullSkeleton pullNumber={pullNumber} repository={repository} />
           </div>
         )}
         {!pull && failure && (
-          // The page keeps its shape under the band.
           <WaitingPullSkeleton
-            still
             pullNumber={pullNumber}
             repository={repository}
             band={
-              <ErrorBand
+              <Notice
+                tone="danger"
                 icon={CloudOff}
-                title="Could not load the pull request"
-                detail={failure.cause}
-                errorId={failure.reference}
-                action={
-                  <ErrorBandButton busy={reading} onClick={tryAgain}>
-                    Try again
-                  </ErrorBandButton>
-                }
-              />
+                title="The pull request did not load"
+                reference={failure.reference}
+                action={retryButton}
+              >
+                {failure.cause}
+              </Notice>
             }
           />
         )}
@@ -282,30 +284,20 @@ export function PullRequestPage({
             onCheckAgain={tryAgain}
             band={
               failure ? (
-                <ErrorBand
+                <Notice
                   tone="warning"
-                  // The state is still on screen, so the band waits its turn.
-                  role="status"
                   icon={CloudOff}
-                  title="Could not refresh the pull request"
-                  detail={failure.cause}
-                  errorId={failure.reference}
-                  action={
-                    <ErrorBandButton busy={reading} onClick={tryAgain}>
-                      Try again
-                    </ErrorBandButton>
-                  }
-                />
+                  title="The state can be out of date"
+                  reference={failure.reference}
+                  action={retryButton}
+                >
+                  {failure.cause}
+                </Notice>
               ) : (
                 stopped && (
-                  <ErrorBand
-                    tone="neutral"
-                    role="status"
-                    icon={Clock3}
-                    title="Stopped checking"
-                    // `Check again` of the steps starts the reads again.
-                    detail="the capture is still pending after 1 hour"
-                  />
+                  <Notice icon={Clock3} title="This page stopped checking">
+                    The capture is still pending after 1 hour. Check again to go on.
+                  </Notice>
                 )
               )
             }

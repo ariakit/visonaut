@@ -1,131 +1,80 @@
-import { Heading } from "@ariakit/react";
-import { cx } from "clava";
 import { ArrowUpRight, CircleAlert } from "lucide-react";
-import { Button, ButtonLabel, ButtonSlot } from "../ariakit/components/button.ariakit.react.tsx";
-import {
-  Disclosure,
-  DisclosureButton,
-  DisclosureContent,
-  DisclosureGroup,
-} from "../ariakit/components/disclosure.ariakit.react.tsx";
-import { Text } from "../ariakit/components/text.ariakit.react.tsx";
-import { formatDateTime, formatRelativeTime } from "../kit/format.ts";
-import { getExternalLinkProps } from "../kit/shell.tsx";
-import { iconStroke, markStroke, mono, secondary, tertiary } from "../kit/tokens.ts";
+import { getExternalLinkProps } from "../kit/controls.tsx";
+import { formatDateTime } from "../kit/format.ts";
+import { RunAge } from "../kit/run-row.tsx";
+import { Button, ButtonLabel, ButtonSlot } from "../ui/button.tsx";
+import { Frame } from "../ui/frame.tsx";
+import { Heading } from "../ui/heading.tsx";
+import { Text } from "../ui/text.tsx";
 import { getGuideUrl } from "./alert-texts.ts";
-import { formatAge, formatSubject } from "./format.ts";
+import { formatSubject } from "./format.ts";
 import type { StatusAlert } from "./status-data.ts";
 
 export interface AlertListProps {
   alerts: readonly StatusAlert[];
-  className?: string;
 }
 
-/**
- * One disclosure for each alert: the row shows the title, the affected
- * record, and when the service saw the cause. The content says what to do. It
- * has a link to the operations guide only when the guide has a procedure for
- * the alert. The list is read-only, so Tab, Enter, and Space are the whole
- * interaction.
- */
-export function AlertList({ alerts, className }: AlertListProps) {
-  return (
-    <DisclosureGroup $cover $p="1rem" className={className}>
-      {alerts.map((alert) => (
-        <AlertRow key={alert.id} alert={alert} />
-      ))}
-    </DisclosureGroup>
-  );
-}
-
-interface AlertRowProps {
+interface AlertProps {
   alert: StatusAlert;
 }
 
-function AlertRow({ alert }: AlertRowProps) {
-  const subject = alert.subject == null ? null : formatSubject(alert.subject);
-  const lastSeen = alert.seenAt == null ? null : formatRelativeTime(alert.seenAt);
+function AlertContext({ alert: { subject, seenAt } }: AlertProps) {
+  if (seenAt == null) return subject == null ? null : formatSubject(subject);
   return (
-    // The heading is between the root and the button, so the root cannot
-    // find the leading icon by itself.
-    <Disclosure $leadingIcon>
-      {/* A button hides the role of its content, so the heading is around
-          the button. It is a grid, so the button keeps the row width. */}
-      <Heading className="grid min-w-0">
-        <DisclosureButton
-          icon={
-            <Text
-              $text="warning"
-              role="img"
-              aria-label="Warning"
-              render={<CircleAlert strokeWidth={markStroke} />}
-            />
-          }
-          label={{
-            className: "min-w-0 flex-1",
-            children: (
-              <span className="grid">
-                {alert.title}
-                {/* On a narrow page the facts go under the title. */}
-                <span className={cx(secondary, "@3xl/shell:hidden")}>
-                  {[subject, lastSeen].filter(Boolean).join(" · ")}
-                </span>
-              </span>
-            ),
-          }}
-        >
-          {subject != null && (
-            <Text
-              title={alert.subject}
-              className={cx(mono, tertiary, "flex-none whitespace-nowrap @max-3xl/shell:hidden")}
-            >
-              {subject}
-            </Text>
-          )}
-          {alert.seenAt != null && (
-            <Text
-              className={cx(
-                tertiary,
-                "w-[6ch] flex-none text-end whitespace-nowrap tabular-nums @max-3xl/shell:hidden",
-              )}
-              render={
-                <time
-                  dateTime={new Date(alert.seenAt).toISOString()}
-                  title={formatDateTime(alert.seenAt)}
-                />
-              }
-            >
-              {formatAge(alert.seenAt)}
-            </Text>
-          )}
-        </DisclosureButton>
-      </Heading>
-      <DisclosureContent>
-        <div className="grid justify-items-start gap-2">
-          <Text className={secondary}>{alert.action}</Text>
-          {alert.firstSeenAt != null && (
-            <Text className={cx(tertiary, "text-xs")}>
-              First seen {formatDateTime(alert.firstSeenAt)}
-            </Text>
-          )}
-          {/* The words that find the alert in the database and in the guide. */}
-          {alert.record && (
-            <Text className={cx(mono, tertiary, "text-xs wrap-anywhere")}>{alert.record}</Text>
-          )}
-          {alert.guide && (
-            <Button
-              $size="sm"
-              $border
-              render={<a {...getExternalLinkProps(getGuideUrl(alert.guide))} />}
-            >
-              <ButtonLabel>Open guide</ButtonLabel>
-              <ButtonSlot>
-                <ArrowUpRight strokeWidth={iconStroke} />
-              </ButtonSlot>
-            </Button>
-          )}
-        </div>
-      </DisclosureContent>
-    </Disclosure>
+    <>
+      Last seen <RunAge value={seenAt} />
+    </>
+  );
+}
+
+/** What to do, and the facts that find the alert in the database. */
+function AlertBody({ alert }: AlertProps) {
+  return (
+    <div className="grid justify-items-start gap-3">
+      <p className="max-w-prose text-pretty">{alert.action}</p>
+      <Text $ink={60} $size="xs" render={<p />} className="wrap-anywhere">
+        {alert.firstSeenAt != null && `First seen ${formatDateTime(alert.firstSeenAt)}`}
+        {alert.firstSeenAt != null && alert.record && " · "}
+        {alert.record && <Text $font="mono">{alert.record}</Text>}
+      </Text>
+      {alert.guide && (
+        <Button $lightnessPush render={<a {...getExternalLinkProps(getGuideUrl(alert.guide))} />}>
+          <ButtonLabel>Open the guide</ButtonLabel>
+          <ButtonSlot>
+            <ArrowUpRight />
+          </ButtonSlot>
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** The open alerts, each with what to do. The list is read-only. */
+export function AlertList({ alerts }: AlertListProps) {
+  return (
+    <Frame
+      $layer
+      $border
+      $rounded="2xl"
+      render={<ul aria-label="Alerts" />}
+      className="grid [&>*+*]:border-t [&>*+*]:border-(--ak-edge)"
+    >
+      {alerts.map((alert) => (
+        <li key={alert.id} className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 p-4">
+          <Text $text="warning" aria-hidden className="flex h-lh items-center">
+            <CircleAlert className="size-[1.125em]" />
+          </Text>
+          <div className="grid gap-2">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-4">
+              <Heading $level={5}>{alert.title}</Heading>
+              <Text $ink={60} title={alert.subject}>
+                <AlertContext alert={alert} />
+              </Text>
+            </div>
+            <AlertBody alert={alert} />
+          </div>
+        </li>
+      ))}
+    </Frame>
   );
 }

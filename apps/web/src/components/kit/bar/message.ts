@@ -3,8 +3,7 @@
 // the first words, the rest, and the actions that recover.
 
 /**
- * The tone of a message. `saving` shows a ring, and `danger` and `warning`
- * also tint the status line while the message has actions.
+ * The tone of a message. `saving` shows a ring.
  */
 export type BarTone = "neutral" | "saving" | "success" | "warning" | "danger";
 

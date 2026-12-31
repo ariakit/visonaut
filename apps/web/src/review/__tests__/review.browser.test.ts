@@ -1,18 +1,20 @@
 import { expect, test } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
+import { colorOf } from "./colors.ts";
 import type {} from "./fixture-api.ts";
 import { openPopover } from "./popover.ts";
 
 type Box = NonNullable<Awaited<ReturnType<Locator["boundingBox"]>>>;
 
-/** Saves a decision for the whole screenshot from the More menu of the bar. */
-async function decideWholeItem(page: Page, name: string) {
-  await openPopover(
-    page
-      .getByRole("region", { name: "Review actions", exact: true })
-      .getByRole("button", { name: "More", exact: true }),
-  );
-  await page.getByRole("menuitem", { name }).click();
+/** The bar under the stage: the view controls, the status line, and the decisions. */
+function actionBar(page: Page) {
+  return page.getByRole("region", { name: "Review actions", exact: true });
+}
+
+/** Rejects the whole screenshot from the menu of the Reject button. */
+async function rejectWholeItem(page: Page, count: number) {
+  await openPopover(actionBar(page).getByRole("button", { name: "Reject more", exact: true }));
+  await page.getByRole("menuitem", { name: `Reject the screenshot, ${count} variants` }).click();
 }
 
 declare global {
@@ -32,12 +34,27 @@ async function ready(page: Page) {
   await expect(page.locator('[data-evidence="ready"]')).toBeVisible();
 }
 
-// The keyboard switch is a checkbox of the account menu. The menu closes
-// after the change.
+/** Opens the list of the keys from the header. */
+async function openShortcuts(page: Page) {
+  await page.getByRole("button", { name: "Keyboard shortcuts", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Keyboard shortcuts", exact: true });
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
+// The keyboard switch is in the dialog with the keys. The dialog closes after
+// the change.
 async function switchShortcuts(page: Page) {
-  await openPopover(page.getByRole("button", { name: "Account menu", exact: true }));
-  await page.getByRole("checkbox", { name: "Shortcuts", exact: true }).click();
+  const dialog = await openShortcuts(page);
+  await dialog.getByRole("switch", { name: "Use shortcuts", exact: true }).click();
   await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+}
+
+/** Opens the facts of the selected capture. */
+async function openDetails(page: Page) {
+  await openPopover(page.getByRole("button", { name: "Capture details", exact: true }));
+  return page.getByRole("dialog", { name: "Capture details", exact: true });
 }
 
 /** The image of one side on the stage, for example `Current: React`. */
@@ -56,8 +73,13 @@ function regionMarks(page: Page) {
 }
 
 /** The button of a view mode, for example `Baseline`. */
-function modeButton(page: Page, name: "Current" | "Baseline" | "Two panes" | "Swipe" | "Overlay") {
-  return page.getByRole("group", { name: "View mode" }).getByRole("button", { name, exact: true });
+function modeButton(
+  page: Page,
+  name: "Current" | "Baseline" | "Side by side" | "Swipe" | "Overlay",
+) {
+  return page
+    .getByRole("group", { name: "View", exact: true })
+    .getByRole("button", { name, exact: true });
 }
 
 /** The mask image on screen. Each pane of the current image has one. */
@@ -73,35 +95,67 @@ function getOffset(image: Box | null, pane: Box | null) {
   return { x: image.x - pane.x, y: image.y - pane.y };
 }
 
-/** The switch of the mask (`D`). */
-function maskSwitch(page: Page) {
-  return page.getByRole("switch", { name: "Mask" });
+/** The button that shows and hides the mask (`D`). It is pressed while the mask shows. */
+function maskButton(page: Page) {
+  return page.getByRole("button", { name: "Differences", exact: true });
 }
 
 async function callCount(page: Page, count: number) {
   await expect.poll(() => page.evaluate(() => window.reviewFixture.calls.length)).toBe(count);
 }
 
-// The stepper of the variant control names the selected variant and its
-// state: `Variant: Solid. Needs review. 2 of 7`.
-function selected(page: Page) {
-  return page.getByRole("combobox", { name: /^Variant: / });
+/** The links of the variants of the screenshot. */
+function variants(page: Page) {
+  return page.getByRole("toolbar", { name: "Variants", exact: true });
 }
 
-// The status line of the decision bar: the live region of the page for each
-// save state, refusal, and notice.
+// The link of the selected variant. Its name has the variant and its state:
+// `Solid. Needs review`.
+function selected(page: Page) {
+  return variants(page).locator('a[aria-current="true"]');
+}
+
+// The status line of the bar: the live region of the page for each save
+// state, refusal, and notice. It is an alert for a failed save and a conflict,
+// and a status for each other text.
 function announcement(page: Page) {
-  return page.locator(".review-save-state");
+  return actionBar(page).locator("p[aria-live]");
+}
+
+/** The progress of the review in the header, for example `9 left`. */
+function progress(page: Page) {
+  return page.getByRole("banner").getByRole("status");
+}
+
+/** The list of the screenshots, beside the stage or in its place. */
+function screenshotList(page: Page) {
+  return page.getByRole("navigation", { name: "Screenshots", exact: true });
+}
+
+/** The rows of the list. */
+function rows(page: Page) {
+  return screenshotList(page).locator("a[data-row]");
 }
 
 /** The row of a screenshot in the list. */
-function row(scope: Page | Locator, key: string) {
-  return scope.locator(`a[data-row="${key}"]`);
+function row(page: Page, key: string) {
+  return screenshotList(page).locator(`a[data-row="${key}"]`);
 }
 
-/** The name of the stepper when the variant is selected. */
+/** The pictures of the screenshots under the stage of a narrow window. */
+function filmstrip(page: Page) {
+  return page.locator("a[data-row]").filter({ visible: true });
+}
+
+/** Opens the list of a narrow window, which takes the place of the stage. */
+async function showList(page: Page) {
+  await page.getByRole("button", { name: "Show the list", exact: true }).click();
+  await expect(screenshotList(page)).toBeVisible();
+}
+
+/** The name of the link of a variant. */
 function variantNamed(name: string) {
-  return new RegExp(`^Variant: ${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\. `);
+  return new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\. `);
 }
 
 test.beforeEach(async ({ page }) => {
@@ -126,59 +180,50 @@ test("a locally matched capture does not show the reference as a new image", asy
 
 test("review surfaces remain dark when the system uses dark mode", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
-  await openPopover(page.getByRole("button", { name: "Account menu", exact: true }));
-  await page.getByRole("button", { name: "Keys", exact: true }).click();
-  const surfaces = await page.evaluate(() => {
-    const sample = (selector: string) => {
-      const element = document.querySelector(selector);
-      if (!element) throw new Error(`Missing ${selector}`);
-      const context = document.createElement("canvas").getContext("2d");
-      if (!context) throw new Error("Canvas unavailable");
-      context.fillStyle = getComputedStyle(element).backgroundColor;
-      context.fillRect(0, 0, 1, 1);
-      return Array.from(context.getImageData(0, 0, 1, 1).data).slice(0, 3);
-    };
-    return {
-      workspace: sample(".review-workspace"),
-      sidebar: sample("#review-screenshots"),
-      dialog: sample(".review-help-dialog"),
-    };
-  });
-  for (const channels of Object.values(surfaces)) {
-    expect(channels.every((channel) => channel < 120)).toBe(true);
-  }
+  const expectDark = async (surface: Locator) => {
+    const [red = 255, green = 255, blue = 255, alpha] = await colorOf(surface, "backgroundColor");
+    expect(alpha).toBe(255);
+    expect(Math.max(red, green, blue)).toBeLessThan(120);
+  };
+  // The workspace lies on the surface of the page.
+  await expectDark(page.locator("body"));
+  await expectDark(screenshotList(page));
+  await expectDark(stage(page));
+  await expectDark(await openShortcuts(page));
 });
 
 for (const width of [1280, 390]) {
   test(`automatically accepted additions stay in the main list at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
-    if (width < 1024) {
-      await page.getByRole("button", { name: "Show list", exact: true }).click();
+    const narrow = width < 1024;
+    if (narrow) {
+      await showList(page);
     }
     const addition = row(page, "new/open");
     await expect(addition).toBeVisible();
     await expect(addition).toHaveAccessibleName(/^new\/open\. 1 added$/);
-    await expect(page.locator(".review-run-progress")).toContainText("9 left");
+    await expect(progress(page)).toContainText("9 left");
     await row(page, "menu/open").click();
-    if (width < 1024) {
+    if (narrow) {
       // A choice closes the list of a narrow window, and the page takes the
       // focus, so its keys work at once.
       await expect(addition).toBeHidden();
       await expect(page.getByLabel("Review workspace", { exact: true })).toBeFocused();
       await page.keyboard.press("ArrowDown");
-      await page.getByRole("button", { name: "Show list", exact: true }).click();
     } else {
       await page.keyboard.press("ArrowDown");
       await expect(addition).toBeFocused();
     }
     await ready(page);
-    await expect(addition).toHaveAttribute("aria-current", "true");
-    if (width < 1024) {
-      await page.getByRole("button", { name: "Hide list", exact: true }).click();
+    await expect(selected(page)).toHaveAccessibleName(/\. Added$/);
+    if (narrow) {
+      await showList(page);
     }
-    await expect(
-      page.locator(".review-variant-row").getByRole("img", { name: "Added" }),
-    ).toBeVisible();
+    await expect(addition).toHaveAttribute("aria-current", "true");
+    if (narrow) {
+      await page.getByRole("button", { name: "Hide the list", exact: true }).click();
+      await expect(stage(page)).toBeVisible();
+    }
     await focusWorkspace(page);
     await page.keyboard.press("ArrowUp");
     await expect(selected(page)).toHaveAccessibleName(variantNamed("Menu"));
@@ -190,13 +235,13 @@ for (const width of [1280, 390]) {
       verdict: "approved",
       source: "automatic",
     });
-    if (width < 1024) {
-      await page.getByRole("button", { name: "Show list", exact: true }).click();
+    if (narrow) {
+      await showList(page);
     }
     await addition.click();
     await page.keyboard.press("ArrowDown");
-    if (width < 1024) {
-      await page.getByRole("button", { name: "Show list", exact: true }).click();
+    if (narrow) {
+      await showList(page);
       await expect(row(page, "removed/open")).toHaveAttribute("aria-current", "true");
     } else {
       await expect(row(page, "removed/open")).toBeFocused();
@@ -230,17 +275,16 @@ test("mixed items stay visible after their changed and added variants are approv
   // A screenshot with no change is not in the list of the changes.
   await expect(row(page, "menu/open")).toHaveCount(0);
   await expect(addition).toHaveAccessibleName(/^new\/open\. 1 needs review, 1 added, 1 unchanged/);
-  await expect(page.locator(".review-run-progress")).toContainText("8 left");
+  await expect(progress(page)).toContainText("8 left");
   await addition.click();
   await expect(selected(page)).toHaveAccessibleName(variantNamed("Existing"));
   await ready(page);
   await page.getByRole("button", { name: "Approve", exact: true }).click();
   await expect(page.getByText("Saved. 1 variant approved.")).toBeVisible();
   await expect(addition).toHaveAccessibleName(/^new\/open\. 1 approved, 1 added, 1 unchanged/);
-  await expect(page.locator(".review-run-progress")).toContainText("7 left");
+  await expect(progress(page)).toContainText("7 left");
   await addition.click();
-  await page
-    .getByRole("toolbar", { name: "Variants" })
+  await variants(page)
     .getByRole("link", { name: /^Addition\./ })
     .click();
   await ready(page);
@@ -248,7 +292,7 @@ test("mixed items stay visible after their changed and added variants are approv
   await callCount(page, 2);
   await expect(addition).toBeVisible();
   await expect(addition).toHaveAccessibleName(/^new\/open\. 1 approved, 1 added, 1 unchanged/);
-  await expect(page.locator(".review-run-progress")).toContainText("7 left");
+  await expect(progress(page)).toContainText("7 left");
   expect(
     await page.evaluate(() => window.reviewFixture.model().items[2]?.variants[0]),
   ).toMatchObject({
@@ -267,7 +311,7 @@ test("comparison errors stay visible in the list of the changes", async ({ page 
     variant.verdict = null;
     window.reviewFixture.update(model);
   });
-  await expect(page.locator("a[data-row]")).toHaveCount(4);
+  await expect(rows(page)).toHaveCount(4);
   await expect(row(page, "new/open")).toHaveAccessibleName(/^new\/open\. 1 failed/);
 });
 
@@ -309,7 +353,8 @@ test("a pending comparison stays visible without an evidence error", async ({ pa
   await comparing.click();
   await expect(stage(page).getByRole("status").filter({ hasText: "Comparing" })).toBeVisible();
   await expect(page.getByText("Image evidence unavailable")).not.toBeVisible();
-  await expect(page.locator(".review-actions button").first()).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Approve", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Reject", exact: true })).toBeDisabled();
 });
 
 test("Up and Down on a focused row follow the list, move the focus, and stop at the end", async ({
@@ -364,20 +409,21 @@ test("item and variant navigation stops at ends and remembers each item", async 
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
-  // A screenshot with one variant names it as text, with no stepper.
-  await expect(page.getByRole("heading", { name: /Removed item/ })).toBeVisible();
-  await expect(selected(page)).toHaveCount(0);
+  // A screenshot with one variant shows it as the selected one.
+  await expect(page.getByRole("heading", { name: "Removed item", exact: true })).toBeVisible();
+  await expect(variants(page).getByRole("link")).toHaveCount(1);
+  await expect(selected(page)).toHaveAccessibleName(/\. Removed$/);
 });
 
-test("shortcuts keep working after a click on a variant mark", async ({ page }) => {
+test("shortcuts keep working after a click on a variant", async ({ page }) => {
   await page.getByRole("link", { name: /Solid/ }).click();
   await expect(selected(page)).toHaveAccessibleName(variantNamed("Solid"));
   await page.keyboard.press("ArrowRight");
   await expect(selected(page)).toHaveAccessibleName(variantNamed("Dark"));
-  await expect(maskSwitch(page)).toHaveAttribute("aria-checked", "true");
+  await expect(maskButton(page)).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("d");
-  await expect(maskSwitch(page)).toHaveAttribute("aria-checked", "false");
-  // The focus follows the selection to the mark of the new variant.
+  await expect(maskButton(page)).toHaveAttribute("aria-pressed", "false");
+  // The focus follows the selection to the link of the new variant.
   await expect(page.getByRole("link", { name: /^Dark\./ })).toBeFocused();
   await ready(page);
   await page.keyboard.press("a");
@@ -391,7 +437,7 @@ test("shortcuts keep working after a click on a variant mark", async ({ page }) 
   });
 });
 
-test("the next arrow key follows the selection after a click on a variant mark and a number key", async ({
+test("the next arrow key follows the selection after a click on a variant and a number key", async ({
   page,
 }) => {
   await page.getByRole("link", { name: /Solid/ }).click();
@@ -401,24 +447,22 @@ test("the next arrow key follows the selection after a click on a variant mark a
   await expect(selected(page)).toHaveAccessibleName(variantNamed("WebKit"));
 });
 
-test("the selected variant mark is visible with seven variants, and a key does not move the page", async ({
+test("the selected variant is visible with seven variants, and a key does not move the page", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 300 });
-  const marks = page.getByRole("toolbar", { name: "Variants" });
-  const current = marks.locator('a[aria-current="true"]');
-  await expect(selected(page)).toHaveAccessibleName(variantNamed("React"));
-  await expect(marks.getByRole("link")).toHaveCount(7);
-  await expect(current).toHaveAccessibleName(/^React\./);
+  const current = selected(page);
+  await expect(variants(page).getByRole("link")).toHaveCount(7);
+  await expect(current).toHaveAccessibleName(variantNamed("React"));
   await expect(current).toBeInViewport();
-  // After a click on a mark, the right arrow moves one variant.
-  await marks.getByRole("link", { name: /^WebKit\./ }).click();
+  // After a click on a variant, the right arrow moves one variant.
+  await variants(page)
+    .getByRole("link", { name: /^WebKit\./ })
+    .click();
   await page.keyboard.press("ArrowRight");
-  await expect(selected(page)).toHaveAccessibleName(variantNamed("Wide"));
-  await expect(current).toHaveAccessibleName(/^Wide\./);
+  await expect(current).toHaveAccessibleName(variantNamed("Wide"));
   await expect(current).toBeInViewport();
-
-  // With the variant row above the viewport, a scroll of the page would show.
+  // With the variants above the viewport, a scroll of the page would show.
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   const scrolled = await page.evaluate(() => window.scrollY);
   expect(scrolled).toBeGreaterThan(0);
@@ -470,7 +514,7 @@ test("approve and reject queue while saving, and repeat keys do not submit twice
   await callCount(page, 1);
   await expect(selected(page)).toHaveAccessibleName(variantNamed("Solid"));
   await expect(page.getByRole("link", { name: /React.*Approved/ })).toBeVisible();
-  await expect(page.locator(".review-run-progress")).toContainText("8 left");
+  await expect(progress(page)).toContainText("8 left");
   await ready(page);
   await expect(page.getByRole("button", { name: "Approve", exact: true })).toBeEnabled();
   await page
@@ -479,7 +523,7 @@ test("approve and reject queue while saving, and repeat keys do not submit twice
   await page.keyboard.press("x");
   await expect(selected(page)).toHaveAccessibleName(variantNamed("Dark"));
   await expect(page.getByRole("link", { name: /Solid.*Rejected/ })).toBeVisible();
-  await expect(page.locator(".review-run-progress")).toContainText("7 left");
+  await expect(progress(page)).toContainText("7 left");
   await expect(page.getByRole("button", { name: /Undo/ })).toBeDisabled();
   await callCount(page, 1);
   await page.evaluate(() => window.reviewFixture.resolve());
@@ -506,9 +550,9 @@ test("queued whole-item decisions use revisions from earlier pending decisions",
   await page.getByRole("button", { name: "Approve", exact: true }).click();
   await expect(selected(page)).toHaveAccessibleName(variantNamed("Solid"));
   await ready(page);
-  await decideWholeItem(page, "Reject all 7");
+  await rejectWholeItem(page, 7);
   await expect(selected(page)).toHaveAccessibleName(variantNamed("Menu"));
-  await expect(page.locator(".review-save-state")).toHaveText("Saving…");
+  await expect(announcement(page)).toHaveText("Saving…");
   // The service queued the two decisions, and no receipt is final. The
   // browser still asks before it leaves: the event is cancelled.
   expect(
@@ -568,13 +612,13 @@ for (const behavior of ["offline", "conflict", "noop"]) {
     await page.evaluate(() => window.reviewFixture.setBehavior("delay"));
     await page.getByRole("button", { name: "Approve", exact: true }).click();
     await expect(selected(page)).toHaveAccessibleName(/Solid/);
-    await expect(page.locator(".review-run-progress")).toContainText("8 left");
+    await expect(progress(page)).toContainText("8 left");
     await page.evaluate((behavior) => {
       window.reviewFixture.setBehavior(behavior);
       window.reviewFixture.resolve();
     }, behavior);
     await expect(selected(page)).toHaveAccessibleName(/React.*Needs review/);
-    await expect(page.locator(".review-run-progress")).toContainText("9 left");
+    await expect(progress(page)).toContainText("9 left");
     const undo = page.getByRole("button", { name: /Undo/ });
     if (behavior === "offline") {
       // A failed save takes the bar over: it shows only the recovery buttons.
@@ -693,10 +737,6 @@ test("a replacement comparison does not inherit a pending decision or its Undo",
   });
   await expect(selected(page)).toHaveAccessibleName(/Solid.*Needs review/);
   await expect(page.getByRole("link", { name: /React.*Needs review/ })).toBeVisible();
-  await page.getByRole("button", { name: "Details", exact: true }).click();
-  await expect(page.getByRole("complementary", { name: "Capture details" })).toContainText(
-    "replacement-comparison",
-  );
   await expect(page.getByRole("button", { name: /Undo/ })).toBeDisabled();
   await page.evaluate(async () => {
     window.reviewFixture.setBehavior("offline");
@@ -708,14 +748,18 @@ test("a replacement comparison does not inherit a pending decision or its Undo",
   await expect(selected(page)).toHaveAccessibleName(/Solid.*Needs review/);
 });
 
-test("long item and variant names keep the navigation and main header compact", async ({
+test("long names of a screenshot, its variants, and the run do not move the stage", async ({
   page,
 }) => {
+  const header = page.getByRole("banner");
+  const headerBox = await header.boundingBox();
+  const stageBox = await stage(page).boundingBox();
   await page.evaluate(() => {
     const model = window.reviewFixture.model();
     const item = model.items[0];
     if (!item) throw new Error("Missing item");
     item.name = "ariakit-tailwind-7466/applied-light-week-hover".repeat(6);
+    model.run.title = "A long pull request title ".repeat(12);
     for (const variant of item.variants) {
       variant.label =
         "react · chromium · light · no-preference · none · react-chrome-default-default-light-no-preference-none".repeat(
@@ -724,17 +768,15 @@ test("long item and variant names keep the navigation and main header compact", 
     }
     window.reviewFixture.update(model);
   });
-  const marks = page.getByRole("toolbar", { name: "Variants" }).getByRole("link");
-  for (const mark of await marks.all()) {
-    expect((await mark.boundingBox())?.height).toBeLessThanOrEqual(48);
-  }
-  const header = page.getByRole("banner");
-  expect((await header.boundingBox())?.height).toBeLessThanOrEqual(49);
-  // The row is a frame with the gutter of the panel (8 px) on each side.
-  expect((await page.locator(".review-variant-row").boundingBox())?.height).toBeLessThanOrEqual(64);
+  await expect(
+    page.getByRole("heading", { name: /^(ariakit-tailwind-7466\/applied-light-week-hover){6}$/ }),
+  ).toBeVisible();
+  expect(await header.boundingBox()).toEqual(headerBox);
+  expect(await stage(page).boundingBox()).toEqual(stageBox);
   await page.getByRole("button", { name: "Approve", exact: true }).click();
   await expect(page.getByText("Saved. 1 variant approved.")).toBeVisible();
-  expect((await header.boundingBox())?.height).toBeLessThanOrEqual(49);
+  expect(await header.boundingBox()).toEqual(headerBox);
+  expect(await stage(page).boundingBox()).toEqual(stageBox);
 });
 
 test("a saved review keeps its reviewer visible when revisited", async ({ page }) => {
@@ -742,10 +784,7 @@ test("a saved review keeps its reviewer visible when revisited", async ({ page }
   await expect(selected(page)).toHaveAccessibleName(variantNamed("Solid"));
   await page.keyboard.press("ArrowLeft");
   await expect(selected(page)).toHaveAccessibleName(variantNamed("React"));
-  await page.getByRole("button", { name: "Details", exact: true }).click();
-  await expect(page.getByRole("complementary", { name: "Capture details" })).toContainText(
-    "maintainer-1",
-  );
+  await expect(await openDetails(page)).toContainText("Approved by you");
 });
 
 test("whole item freezes all changed IDs in one undoable command", async ({ page }) => {
@@ -797,10 +836,8 @@ test("undo restores automatic acceptance and the original selection", async ({ p
   await page.keyboard.press("x");
   await expect(selected(page)).toHaveAccessibleName(variantNamed("React"));
   await page.keyboard.press("Control+z");
-  await expect(page.getByRole("heading", { name: /New item/ })).toBeVisible();
-  await expect(
-    page.locator(".review-variant-row").getByRole("img", { name: "Added" }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "New item", exact: true })).toBeVisible();
+  await expect(selected(page)).toHaveAccessibleName(/\. Added$/);
 });
 
 test("protected whole-item rejection refuses every target, while individual actions stay usable", async ({
@@ -832,7 +869,7 @@ test("protected whole-item rejection refuses every target, while individual acti
 test("the decision bar says Saving until the receipt is final, and still queued after 30 seconds", async ({
   page,
 }) => {
-  const bar = page.locator(".review-save-state");
+  const status = announcement(page);
   const leaveAsks = () =>
     page.evaluate(() => !window.dispatchEvent(new Event("beforeunload", { cancelable: true })));
   // The fake clock moves with the real time after `install`, until a pause.
@@ -847,28 +884,28 @@ test("the decision bar says Saving until the receipt is final, and still queued 
   await page.evaluate(() => window.reviewFixture.setBehavior("delay"));
   await page.keyboard.press("a");
   await callCount(page, 1);
-  await expect(bar).toHaveText("Saving…");
+  await expect(status).toHaveText("Saving…");
   expect(await leaveAsks()).toBe(true);
   await page.clock.runFor(29_000);
-  await expect(bar).toHaveText("Saving…");
+  await expect(status).toHaveText("Saving…");
   await page.clock.runFor(1_100);
-  await expect(bar).toHaveText("Saving… Still queued after 30 seconds.");
+  await expect(status).toHaveText("Saving… Still queued after 30 seconds.");
   expect(await leaveAsks()).toBe(true);
   await page.evaluate(() => {
     window.reviewFixture.setBehavior("normal");
     window.reviewFixture.resolve();
   });
-  await expect(bar).toHaveText("Saved. 1 variant approved.");
+  await expect(status).toHaveText("Saved. 1 variant approved.");
   expect(await leaveAsks()).toBe(false);
   // The next decision starts with the short text again.
   await page.evaluate(() => window.reviewFixture.setBehavior("delay"));
   await page.keyboard.press("a");
   await callCount(page, 2);
-  await expect(bar).toHaveText("Saving…");
+  await expect(status).toHaveText("Saving…");
   // A decision that waited 30 seconds and failed also starts with the short
   // text again when the reviewer sends the same command one more time.
   await page.clock.runFor(30_100);
-  await expect(bar).toHaveText("Saving… Still queued after 30 seconds.");
+  await expect(status).toHaveText("Saving… Still queued after 30 seconds.");
   await page.evaluate(() => {
     window.reviewFixture.setBehavior("offline");
     window.reviewFixture.resolve();
@@ -878,7 +915,7 @@ test("the decision bar says Saving until the receipt is final, and still queued 
   await page.evaluate(() => window.reviewFixture.setBehavior("delay"));
   await retry.click();
   await callCount(page, 3);
-  await expect(bar).toHaveText("Saving…");
+  await expect(status).toHaveText("Saving…");
 });
 
 test("a clean save applies its receipt with no new read of the model", async ({ page }) => {
@@ -1015,7 +1052,7 @@ test("load errors block review and retry loads the same evidence", async ({ page
   await expect(page.getByRole("button", { name: "Approve", exact: true })).toBeDisabled();
   await expect(stageImage(page, "Current")).toHaveCount(0);
   failing = false;
-  await page.getByRole("button", { name: "Retry images" }).click();
+  await page.getByRole("button", { name: "Load the images again" }).click();
   await ready(page);
   await expect
     .poll(() =>
@@ -1049,7 +1086,7 @@ test("an expired reference shows that the image history expired and offers no re
     }),
   ).toBeVisible();
   await expect(page.getByText("Image evidence unavailable")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Retry images" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Load the images again" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Approve", exact: true })).toBeDisabled();
 });
 
@@ -1083,7 +1120,7 @@ test("an expired image sends no request, and the row and the stage show the expi
     "aria-busy",
     "true",
   );
-  // The image of a row loads lazily, so the check waits two frames.
+  // An image that starts to load after the state shows would come in a frame.
   await page.evaluate(
     () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
   );
@@ -1105,11 +1142,15 @@ for (const status of ["failed", "superseded", "needs-recompare"] as const) {
       window.reviewFixture.update(model);
     }, status);
     await expect(page.locator('[data-evidence="terminal"]')).toBeVisible();
-    await expect(page.getByText("Required comparison evidence is unavailable.")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Retry images" })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Refresh comparison" })).toHaveCount(0);
+    const problem = stage(page)
+      .getByRole("status")
+      .filter({ hasText: "Required comparison evidence is unavailable." });
+    await expect(problem).toBeVisible();
+    // A new comparison needs a new run, so the message offers no button.
+    await expect(problem.getByRole("button")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Approve", exact: true })).toBeDisabled();
-    await expect(page.getByText(/Review is unavailable until the run is sealed/)).toHaveCount(0);
+    // The comparison ended, so the page does not say that it still runs.
+    await expect(page.getByText("Still comparing", { exact: true })).toHaveCount(0);
   });
 }
 
@@ -1121,12 +1162,13 @@ test("stale pull request captures say that they are out of date", async ({ page 
     model.comparisonState = "invalidated";
     window.reviewFixture.update(model);
   });
-  await expect(page.getByText("Comparison needs fresh Submit", { exact: true })).toBeVisible();
   await expect(
-    page.getByText(
-      "This comparison is out of date. Run the trusted workflow again to submit a fresh comparison.",
-      { exact: true },
-    ),
+    stage(page).getByText("The comparison is out of date", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    stage(page).getByText("Run the workflow again to compare the newest screenshots.", {
+      exact: true,
+    }),
   ).toBeVisible();
 });
 
@@ -1140,7 +1182,7 @@ test("a dimension mismatch cannot be fixed with image retry", async ({ page }) =
   });
   await expect(page.getByText("Comparison evidence incomplete")).toBeVisible();
   await expect(page.getByText(/dimensions do not match this comparison/)).toBeVisible();
-  await expect(page.getByRole("button", { name: "Retry images" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Load the images again" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Approve", exact: true })).toBeDisabled();
 });
 
@@ -1159,7 +1201,7 @@ test("a decode failure offers image retry", async ({ page }) => {
   });
   await expect(page.getByText("Image evidence unavailable")).toBeVisible();
   await expect(page.getByText(/image could not be decoded/)).toBeVisible();
-  await expect(page.getByRole("button", { name: "Retry images" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Load the images again" })).toBeEnabled();
   await expect(page.getByRole("button", { name: "Approve", exact: true })).toBeDisabled();
 });
 
@@ -1312,7 +1354,7 @@ test("a failed image keeps the decision off in two panes until a retry", async (
   await expect(page.locator('[data-evidence="error"]')).toBeVisible();
   await page.keyboard.press("a");
   await callCount(page, 0);
-  await page.getByRole("button", { name: "Retry images" }).click();
+  await page.getByRole("button", { name: "Load the images again" }).click();
   await ready(page);
 });
 
@@ -1332,7 +1374,7 @@ for (const kind of ["unchanged", "changed"] as const) {
       window.reviewFixture.update(model);
     }, kind);
     await ready(page);
-    await expect(maskSwitch(page)).toHaveAttribute("aria-disabled", "true");
+    await expect(maskButton(page)).toHaveAttribute("aria-disabled", "true");
     await expect(page.getByText("Image evidence unavailable")).not.toBeVisible();
     // One image for both sides has nothing to compare.
     await expect(modeButton(page, "Baseline")).toHaveAttribute("aria-disabled", "true");
@@ -1360,7 +1402,7 @@ for (const kind of ["unchanged", "changed"] as const) {
       window.reviewFixture.update(model);
     }, kind);
     await ready(page);
-    await expect(maskSwitch(page)).toHaveAttribute("aria-disabled", "true");
+    await expect(maskButton(page)).toHaveAttribute("aria-disabled", "true");
     await expect(page.getByText("Image evidence unavailable")).not.toBeVisible();
     // Two images of one variant: G shows the baseline, and its button says so.
     await page.keyboard.press("g");
@@ -1405,7 +1447,7 @@ for (const changedPixels of [120, undefined]) {
     }, changedPixels);
     await expect(page.getByText("Comparison evidence incomplete")).toBeVisible();
     await expect(page.getByText(/Required diff evidence is unavailable/)).toBeVisible();
-    await expect(page.getByRole("button", { name: "Retry images" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Load the images again" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Approve", exact: true })).toBeDisabled();
     await page.keyboard.press("a");
     await page.keyboard.press("x");
@@ -1460,17 +1502,17 @@ test("an added or a removed variant shows its one image, with no empty pane and 
   await expect(stage(page).getByText("No baseline", { exact: true })).toBeVisible();
   await expect(stageImage(page, "Current")).toBeVisible();
   await expect(page.locator("[data-stage-pane]")).toHaveCount(1);
-  await expect(maskSwitch(page)).toHaveAttribute("aria-disabled", "true");
+  await expect(maskButton(page)).toHaveAttribute("aria-disabled", "true");
   await expect(modeButton(page, "Baseline")).toHaveAttribute("aria-disabled", "true");
   // D does nothing here, so the next changed variant still opens with the mask.
   await page.keyboard.press("d");
   await page.keyboard.press("ArrowUp");
   await ready(page);
-  await expect(maskSwitch(page)).toHaveAttribute("aria-checked", "true");
+  await expect(maskButton(page)).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("ArrowDown");
   await ready(page);
   // A variant with one image shows it in each mode, in one pane.
-  await expect(modeButton(page, "Two panes")).toHaveAttribute("aria-disabled", "true");
+  await expect(modeButton(page, "Side by side")).toHaveAttribute("aria-disabled", "true");
   for (const key of ["g", "s", "w", "o"]) {
     await page.keyboard.press(key);
     await expect(stageImage(page, "Current")).toBeVisible();
@@ -1494,7 +1536,7 @@ test("a mode key that the variant cannot show keeps the stored mode", async ({ p
   await page.keyboard.press("ArrowDown");
   await ready(page);
   await expect(stage(page).getByText("Added", { exact: true })).toBeVisible();
-  // The added variant has no baseline, so its Two panes button is off, and
+  // The added variant has no baseline, so its Side by side button is off, and
   // S does nothing.
   await page.keyboard.press("s");
   expect(await page.evaluate(() => window.localStorage.getItem("visonaut.review.view"))).toBeNull();
@@ -1577,19 +1619,19 @@ test("a variant whose size changed says Size changed with the two sizes", async 
   await ready(page);
   await expect(stage(page).getByText("Size changed", { exact: true })).toBeVisible();
   await expect(stage(page).getByText("600 × 400 → 600 × 420", { exact: true })).toBeVisible();
-  await expect(page.getByText(/tolerance/)).toHaveCount(0);
+  // The line under the name says the two sizes and no ratio: 100% is wrong for
+  // a size change.
+  await expect(page.getByText("dialog · 600 × 400 → 600 × 420", { exact: true })).toBeVisible();
   await expect(page.getByText(/% changed/)).toHaveCount(0);
-  await expect(
-    page.getByText("Size changed · 600 × 400 → 600 × 420", { exact: true }),
-  ).toBeVisible();
   await expect(page.getByRole("button", { name: "Approve", exact: true })).toBeEnabled();
   // A band marks the rows that only the current image has. There is no
-  // mask, but the switch hides the band, so that all the pixels show.
+  // mask, but the Differences button hides the band, so that all the pixels
+  // show.
   const band = page.locator("[data-stage-pane] [data-size-band]");
   await expect(band).toHaveCount(1);
-  await expect(maskSwitch(page)).toHaveAttribute("aria-checked", "true");
+  await expect(maskButton(page)).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("d");
-  await expect(maskSwitch(page)).toHaveAttribute("aria-checked", "false");
+  await expect(maskButton(page)).toHaveAttribute("aria-pressed", "false");
   await expect(band).toHaveCount(0);
   await expect(
     stage(page)
@@ -1600,7 +1642,7 @@ test("a variant whose size changed says Size changed with the two sizes", async 
   await expect(band).toHaveCount(1);
 });
 
-test("a size change with an expired current image has no mask switch", async ({ page }) => {
+test("a size change with an expired current image has no differences to show", async ({ page }) => {
   // The image route answers 404 for an image with no bytes.
   await page.route("**/expired.svg", (route) => route.fulfill({ status: 404 }));
   await page.evaluate(() => {
@@ -1617,9 +1659,9 @@ test("a size change with an expired current image has no mask switch", async ({ 
   await expect(
     stage(page).getByRole("status").filter({ hasText: "Image history expired" }),
   ).toBeVisible();
-  // The band lies on the current image, so the switch has nothing to hide.
+  // The band lies on the current image, so the button has nothing to hide.
   await expect(page.locator("[data-stage-pane] [data-size-band]")).toHaveCount(0);
-  await expect(maskSwitch(page)).toHaveAttribute("aria-disabled", "true");
+  await expect(maskButton(page)).toHaveAttribute("aria-disabled", "true");
   await page.keyboard.press("d");
   await expect(
     stage(page)
@@ -1628,7 +1670,7 @@ test("a size change with an expired current image has no mask switch", async ({ 
   ).toHaveCount(1);
 });
 
-test("the pixel line has the singular for one pixel, a ratio below 0.01%, and no count for a removal", async ({
+test("the line under the name has the singular for one pixel, a ratio below 0.01%, and no count for a removal", async ({
   page,
 }) => {
   await page.evaluate(() => {
@@ -1639,16 +1681,19 @@ test("the pixel line has the singular for one pixel, a ratio below 0.01%, and no
     variant.ratio = 1 / 240_000;
     window.reviewFixture.update(model);
   });
-  await expect(page.getByText("< 0.01% changed · 1 changed pixel", { exact: true })).toBeVisible();
+  await expect(page.getByText("dialog · < 0.01% changed, 1 pixel", { exact: true })).toBeVisible();
   await page.keyboard.press("ArrowRight");
   await ready(page);
-  await expect(page.getByText("0.05% changed · 120 changed pixels", { exact: true })).toBeVisible();
+  await expect(page.getByText("dialog · 0.05% changed, 120 pixels", { exact: true })).toBeVisible();
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
   await ready(page);
   await expect(stage(page).getByText("Removed", { exact: true })).toBeVisible();
-  await expect(page.getByText(/changed pixel/)).toHaveCount(0);
+  await expect(
+    page.getByText("removed · Removed, no current image", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText(/% changed|\bpixels?\b/)).toHaveCount(0);
 });
 
 test("the loading and the error states show inside the stage, so the stage does not move", async ({
@@ -1676,10 +1721,10 @@ test("the loading and the error states show inside the stage, so the stage does 
     if (candidate) candidate.url = "/state.svg";
     window.reviewFixture.update(model);
   });
-  await expect(stage(page).getByRole("alert")).toHaveText("Image evidence unavailable");
+  await expect(stage(page).getByRole("alert")).toContainText("Image evidence unavailable");
   expect(await stage(page).boundingBox()).toEqual(placed);
   failing = false;
-  await stage(page).getByRole("button", { name: "Retry images" }).click();
+  await stage(page).getByRole("button", { name: "Load the images again" }).click();
   // The loading chip shows after a short wait, so a fast load shows none.
   await expect(stage(page).getByRole("status").filter({ hasText: "Loading images" })).toBeVisible();
   expect(await stage(page).boundingBox()).toEqual(placed);
@@ -1740,10 +1785,10 @@ test("G shows the baseline in the place of the current image, and F shows the cu
 test("a changed variant opens with the mask on, and D turns it off and on", async ({ page }) => {
   const mask = page.locator('[data-stage-pane] img[data-state="faded"]');
   await ready(page);
-  await expect(maskSwitch(page)).toHaveAttribute("aria-checked", "true");
+  await expect(maskButton(page)).toHaveAttribute("aria-pressed", "true");
   await expect(mask).toBeVisible();
   await page.keyboard.press("d");
-  await expect(maskSwitch(page)).toHaveAttribute("aria-checked", "false");
+  await expect(maskButton(page)).toHaveAttribute("aria-pressed", "false");
   await expect(mask).not.toBeVisible();
   // The mask lies on the current image only.
   await page.keyboard.press("d");
@@ -1752,11 +1797,11 @@ test("a changed variant opens with the mask on, and D turns it off and on", asyn
   await expect(mask).not.toBeVisible();
   await page.keyboard.press("f");
   await expect(mask).toBeVisible();
-  // The switch stays for the next variant.
+  // The next variant keeps the choice.
   await page.keyboard.press("d");
   await page.keyboard.press("ArrowRight");
   await ready(page);
-  await expect(maskSwitch(page)).toHaveAttribute("aria-checked", "false");
+  await expect(maskButton(page)).toHaveAttribute("aria-pressed", "false");
   await expect(mask).not.toBeVisible();
 });
 
@@ -1767,7 +1812,7 @@ test("S shows two panes, W the swipe, and O the overlay, with the mask on the cu
   const baseline = stageImage(page, "Baseline");
   const current = stageImage(page, "Current");
   await page.keyboard.press("s");
-  await expect(modeButton(page, "Two panes")).toHaveAttribute("aria-current", "true");
+  await expect(modeButton(page, "Side by side")).toHaveAttribute("aria-current", "true");
   await expect(panes).toHaveCount(2);
   await expect(panes.first().getByRole("img", { name: /^Baseline: / })).toBeVisible();
   await expect(panes.last().getByRole("img", { name: /^Current: / })).toBeVisible();
@@ -1880,11 +1925,8 @@ test("conflict identifies reviewer and does not advance or save a partial item",
   await expect(page.getByRole("link", { name: /React.*Rejected/ })).toBeVisible();
   await expect(page.getByRole("link", { name: /Solid.*Needs review/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /Undo/ })).toBeDisabled();
-  // The Details panel has the same name.
-  await page.getByRole("button", { name: "Details", exact: true }).click();
-  await expect(page.getByRole("complementary", { name: "Capture details" })).toContainText(
-    "Kenji Mori",
-  );
+  // The capture details have the same name.
+  await expect(await openDetails(page)).toContainText("Rejected by Kenji Mori");
 });
 
 test("a conflict with a decision of the same person in another tab says so", async ({ page }) => {
@@ -1921,25 +1963,32 @@ test("Undo conflict preserves the selection and later reviewer state", async ({ 
 });
 
 test("help closes with Escape and keeps native focus without rejecting", async ({ page }) => {
-  await openPopover(page.getByRole("button", { name: "Account menu", exact: true }));
-  await page.getByRole("button", { name: "Keys", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "Review with the keyboard" })).toBeVisible();
-  // The help names the keys and the gestures of the stage.
-  await expect(page.getByRole("dialog", { name: "Review with the keyboard" })).toContainText(
-    "Drag or use the wheel",
-  );
-  await expect(page.getByRole("dialog", { name: "Review with the keyboard" })).toContainText(
-    "F / G / D",
-  );
-  await expect(page.getByRole("dialog", { name: "Review with the keyboard" })).toContainText(
-    "S / W / O",
-  );
+  const dialog = await openShortcuts(page);
+  // The help names each key of the page.
+  const terms = await dialog.getByRole("term").allTextContents();
+  const keys = await dialog.getByRole("definition").allTextContents();
+  expect(terms.map((term, index) => `${term}: ${keys[index]}`)).toEqual([
+    "Screenshot: ↑↓",
+    "Variant: ←→",
+    "Variant by number: 1–6",
+    "List: [",
+    "Approve: A",
+    "Reject: X",
+    "Approve all: ⇧A",
+    "Reject all: ⇧X",
+    "Undo: ⌘Z",
+    "Current: F",
+    "Baseline: G",
+    "Side by side: S",
+    "Swipe: W",
+    "Overlay: O",
+    "Differences: D",
+  ]);
   await page.keyboard.press("x");
   await callCount(page, 0);
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("dialog", { name: "Review with the keyboard" })).toBeHidden();
-  // The help is nested in the account menu, so the focus goes back to Keys.
-  await expect(page.getByRole("button", { name: "Keys", exact: true })).toBeFocused();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("button", { name: "Keyboard shortcuts", exact: true })).toBeFocused();
 });
 
 test("the zoom control sets each level, and a narrow window keeps the page width", async ({
@@ -1959,6 +2008,7 @@ test("the zoom control sets each level, and a narrow window keeps the page width
   await zoom.getByRole("button", { name: "Zoom out" }).click();
   await expect(current).toHaveCSS("width", "2400px");
   await openPopover(zoom.getByRole("button", { name: /^Zoom, / }));
+  await expect(page.getByRole("menuitemradio", { checked: true })).toHaveText("400%");
   await page.getByRole("menuitemradio", { name: "Fit", exact: true }).click();
   await expect(current).toHaveCSS("width", "600px");
   // The zoom stays for the next variant.
@@ -2037,7 +2087,7 @@ test("stale decode completion cannot make a returned selection ready", async ({ 
 test("a drag pans a zoomed image, F and G keep the place, and the next variant starts again", async ({
   page,
 }) => {
-  const thumbnail = page.locator("a[data-row]").first().locator("img").first();
+  const thumbnail = rows(page).first().locator("img").first();
   const source = await thumbnail.getAttribute("src");
   await page.getByRole("group", { name: "Zoom" }).getByRole("button", { name: "Zoom in" }).click();
   const current = stageImage(page, "Current");
@@ -2293,6 +2343,15 @@ function reads(page: Page) {
   return page.evaluate(() => window.reviewFixture.pollReads());
 }
 
+/** A run that is read-only has the view controls and no control for a decision. */
+async function expectNoDecisions(page: Page) {
+  const bar = actionBar(page);
+  await expect(bar.getByRole("group", { name: "View", exact: true })).toBeVisible();
+  for (const name of ["Undo", "Reject", "Approve"]) {
+    await expect(bar.getByRole("button", { name, exact: true })).toHaveCount(0);
+  }
+}
+
 test("a return to the tab after a newer run replaced the run says so with no save", async ({
   page,
 }) => {
@@ -2305,27 +2364,26 @@ test("a return to the tab after a newer run replaced the run says so with no sav
       "This run is archived. Decisions show the state at archive time and are read-only.";
     window.reviewFixture.replaceServerModel(model);
   });
-  const evidence = page.locator(".review-evidence");
-  await expect(evidence.getByText("No longer active", { exact: true })).toHaveCount(0);
+  const notice = page.getByText("No longer active", { exact: true });
+  await expect(notice).toHaveCount(0);
   await returnToTab(page);
   // The run has no stored reason, so the words name no cause.
-  await expect(evidence.getByText("No longer active", { exact: true })).toBeVisible();
+  await expect(notice).toBeVisible();
   await expect(
-    page.getByText("This run is closed. Its evidence cannot be reviewed.", { exact: true }),
+    page.getByText(
+      "This run is archived. Decisions show the state at archive time and are read-only.",
+      { exact: true },
+    ),
   ).toBeVisible();
-  await expect(page.getByText(/A newer attempt replaced this comparison/)).toHaveCount(0);
   // The bar names no cause either (point 17 of #369).
-  await expect(page.locator(".review-save-state")).toHaveText("This run is no longer active.");
+  await expect(announcement(page)).toHaveText("This run is no longer active.");
   // The recovery link is outside the live region.
-  await expect(
-    page.locator(".review-save-state").getByRole("link", { name: "Go to the Queue" }),
-  ).toHaveCount(0);
-  await expect(
-    page
-      .getByRole("region", { name: "Review actions", exact: true })
-      .getByRole("link", { name: "Go to the Queue" }),
-  ).toHaveAttribute("href", "/");
-  await expect(page.getByRole("button", { name: "Approve", exact: true })).toBeDisabled();
+  await expect(announcement(page).getByRole("link", { name: "Go to the Queue" })).toHaveCount(0);
+  await expect(actionBar(page).getByRole("link", { name: "Go to the Queue" })).toHaveAttribute(
+    "href",
+    "/",
+  );
+  await expectNoDecisions(page);
   expect(await reads(page)).toEqual({ status: 1, model: 1 });
   expect(await page.evaluate(() => window.reviewFixture.calls.length)).toBe(0);
 });
@@ -2335,7 +2393,7 @@ for (const [reason, text, words] of [
   ["pull-request-closed", "The pull request of this run closed.", "Closed"],
   ["baseline-retired", "The baseline of this run was retired.", "Retired"],
 ] as const) {
-  test(`a return to the tab after the run closed (${reason}) names that cause in the bar and the details`, async ({
+  test(`a return to the tab after the run closed (${reason}) names that cause in the bar and above the stage`, async ({
     page,
   }) => {
     await page.evaluate((reason) => {
@@ -2347,19 +2405,13 @@ for (const [reason, text, words] of [
       window.reviewFixture.replaceServerModel(model);
     }, reason);
     await returnToTab(page);
-    await expect(page.locator(".review-save-state")).toHaveText(text);
+    await expect(announcement(page)).toHaveText(text);
     // A key on the closed run adds its refusal and keeps the cause.
     await focusWorkspace(page);
     await page.keyboard.press("a");
-    await expect(page.locator(".review-save-state")).toHaveText(
-      `${text} Nothing changed. This run is read-only.`,
-    );
-    await page.getByRole("button", { name: "Details", exact: true }).click();
-    await expect(
-      page.getByRole("complementary", { name: "Capture details" }).getByText(words, {
-        exact: true,
-      }),
-    ).toBeVisible();
+    await expect(announcement(page)).toHaveText(`${text} Nothing changed. This run is read-only.`);
+    await expect(page.getByText(words, { exact: true })).toBeVisible();
+    await expect(progress(page)).toHaveText(`${words} · 9 not reviewed`);
   });
 }
 
@@ -2372,7 +2424,7 @@ test("a return to the tab with no change makes one state read and no model read"
   // The page has no timer for the state: later time brings no read.
   await page.clock.runFor(60_000);
   expect(await reads(page)).toEqual({ status: 1, model: 0 });
-  await expect(page.locator(".review-save-state")).toHaveText("");
+  await expect(announcement(page)).toHaveText("");
   await returnToTab(page);
   await expect.poll(() => reads(page)).toEqual({ status: 2, model: 0 });
 });
@@ -2412,7 +2464,7 @@ test("a return to the tab reads no state while a decision is being saved", async
   await page.clock.runFor(1000);
   expect(await reads(page)).toEqual({ status: 0, model: 0 });
   await page.evaluate(() => window.reviewFixture.resolve());
-  await expect(page.locator(".review-save-state")).toHaveText("Saved. 1 variant approved.");
+  await expect(announcement(page)).toHaveText("Saved. 1 variant approved.");
   expect(await reads(page)).toEqual({ status: 0, model: 0 });
 });
 
@@ -2429,7 +2481,7 @@ test("a return to the tab reads no state while a decision waits for a retry", as
 
 test("a state read on return is dropped when an Undo fails before its answer", async ({ page }) => {
   await page.keyboard.press("a");
-  await expect(page.locator(".review-save-state")).toHaveText("Saved. 1 variant approved.");
+  await expect(announcement(page)).toHaveText("Saved. 1 variant approved.");
   await page.evaluate(() => {
     const model = window.reviewFixture.model();
     model.comparisonRevision += 1;
@@ -2452,7 +2504,7 @@ test("a return to the tab that cannot read the state keeps the page as it is", a
   await page.evaluate(() => window.reviewFixture.setBehavior("offline"));
   await returnToTab(page);
   await expect.poll(() => reads(page)).toEqual({ status: 1, model: 0 });
-  await expect(page.locator(".review-save-state")).toHaveText("");
+  await expect(announcement(page)).toHaveText("");
   await expect(page.getByRole("button", { name: "Approve", exact: true })).toBeEnabled();
 });
 
@@ -2471,7 +2523,7 @@ test("a superseded comparison stops status polling after one final model load", 
   });
   await page.clock.runFor(2100);
   // The run has no stored reason, so the bar names no cause.
-  await expect(page.locator(".review-save-state")).toHaveText("This run is no longer active.");
+  await expect(announcement(page)).toHaveText("This run is no longer active.");
   expect(await page.evaluate(() => window.reviewFixture.pollReads())).toEqual({
     status: 1,
     model: 1,
@@ -2483,9 +2535,7 @@ test("a superseded comparison stops status polling after one final model load", 
   });
 });
 
-test("archived history keeps navigation while blocking review, Undo, and new exports", async ({
-  page,
-}) => {
+test("archived history keeps navigation while blocking review and Undo", async ({ page }) => {
   await page.keyboard.press("a");
   await expect(selected(page)).toHaveAccessibleName(variantNamed("Solid"));
   await callCount(page, 1);
@@ -2497,12 +2547,8 @@ test("archived history keeps navigation while blocking review, Undo, and new exp
     window.reviewFixture.update(model);
   });
   await expect(page.getByText("This closed run is read-only.", { exact: false })).toBeVisible();
-  await expect(
-    page.getByText("Review is unavailable until the run is sealed", { exact: false }),
-  ).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Approve", exact: true })).toBeDisabled();
-  await expect(page.getByRole("button", { name: "Reject", exact: true })).toBeDisabled();
-  await expect(page.getByRole("button", { name: "Undo", exact: false })).toBeDisabled();
+  await expect(page.getByText("Still comparing", { exact: true })).toHaveCount(0);
+  await expectNoDecisions(page);
   await focusWorkspace(page);
   await page.keyboard.press("a");
   await page.keyboard.press("x");
@@ -2510,21 +2556,11 @@ test("archived history keeps navigation while blocking review, Undo, and new exp
   await callCount(page, 1);
   await page.keyboard.press("ArrowRight");
   await expect(selected(page)).toHaveAccessibleName(variantNamed("Dark"));
-  await expect(page.getByRole("button", { name: "Export run" })).toHaveCount(0);
-});
-
-test("active review has no export control and still saves decisions", async ({ page }) => {
-  await expect(page.getByRole("button", { name: "Export run" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Approve", exact: true })).toBeEnabled();
-  await page.keyboard.press("a");
-  await callCount(page, 1);
-  await expect(selected(page)).toHaveAccessibleName(variantNamed("Solid"));
 });
 
 test("existing historical work completes while closed history remains read-only", async ({
   page,
 }) => {
-  await page.getByRole("button", { name: "Details", exact: true }).click();
   await page.clock.install();
   await page.evaluate(() => {
     const model = window.reviewFixture.model();
@@ -2539,29 +2575,25 @@ test("existing historical work completes while closed history remains read-only"
     model.run.status = "comparing";
     window.reviewFixture.update(model);
   });
-  await expect(page.locator(".review-run-identity")).toContainText("Comparison 3");
+  const details = await openDetails(page);
+  const original = details.getByRole("link", { name: "Original comparison", exact: true });
+  await expect(original).toHaveAttribute("href", "/runs/run-42");
+  await expect(original).not.toHaveAttribute("aria-current");
+  const history = details.getByRole("link", { name: /^Historical comparison 3, / });
+  await expect(history).toHaveAccessibleName("Historical comparison 3, comparing");
+  await expect(history).toHaveAttribute("href", "/runs/run-42?comparison=comparison-3");
+  await expect(history).toHaveAttribute("aria-current", "page");
   await expect(stageImage(page, "Current")).toBeVisible();
   await page.clock.runFor(2100);
-  await expect(page.locator(".review-run-identity")).toContainText("Comparison 3");
+  await expect(history).toHaveAccessibleName("Historical comparison 3, comparing");
   await page.evaluate(() => window.reviewFixture.completeComparison());
   await page.clock.runFor(2100);
-  await expect(page.locator(".review-run-identity")).toContainText("Comparison 3");
   await expect(page.getByText("The new comparison is ready.", { exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Original comparison" })).toHaveAttribute(
-    "href",
-    "/runs/run-42",
-  );
-  await expect(page.getByRole("link", { name: /Historical comparison 3/ })).toHaveAttribute(
-    "href",
-    "/runs/run-42?comparison=comparison-3",
-  );
-  await expect(page.getByRole("link", { name: /Historical comparison 3/ })).toHaveAttribute(
-    "aria-current",
-    "page",
-  );
-  await expect(page.getByRole("button", { name: "Approve", exact: true })).toBeDisabled();
-  await expect(page.getByRole("button", { name: "Reject", exact: true })).toBeDisabled();
-  await expect(page.getByRole("button", { name: /Undo/ })).toBeDisabled();
+  await expect(history).toHaveAccessibleName("Historical comparison 3, complete");
+  await expect(history).toHaveAttribute("aria-current", "page");
+  await page.keyboard.press("Escape");
+  await expect(details).toBeHidden();
+  await expectNoDecisions(page);
   await focusWorkspace(page);
   await page.keyboard.press("a");
   await page.keyboard.press("x");
@@ -2571,9 +2603,7 @@ test("existing historical work completes while closed history remains read-only"
   await page.evaluate(() => window.reviewFixture.setBehavior("offline"));
   await page.clock.runFor(4100);
   // The refusal of the keys stays: no new poll set a save state.
-  await expect(page.locator(".review-save-state")).toHaveText(
-    "Nothing changed. This run is read-only.",
-  );
+  await expect(announcement(page)).toHaveText("Nothing changed. This run is read-only.");
 });
 
 test("a failed historical comparison stops polling and shows its failure reason", async ({
@@ -2593,15 +2623,16 @@ test("a failed historical comparison stops polling and shows its failure reason"
     window.reviewFixture.completeComparison();
   });
   await page.clock.runFor(2100);
-  await expect(page.getByRole("alert")).toHaveText("A stored image could not be read.");
+  // The page says the reason above the stage and in the bar.
+  await expect(
+    page.getByRole("alert").filter({ hasText: "A part of this run failed" }),
+  ).toContainText("A stored image could not be read.");
+  await expect(announcement(page)).toHaveText("A stored image could not be read.");
   expect(await page.evaluate(() => window.reviewFixture.pollReads())).toEqual({
     status: 1,
     model: 1,
   });
-  await expect(
-    page.getByText("The previous comparison remains visible", { exact: false }),
-  ).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Approve", exact: true })).toBeDisabled();
+  await expectNoDecisions(page);
   await page.evaluate(() => window.reviewFixture.setBehavior("offline"));
   await page.clock.runFor(4100);
   await expect(page.getByText("Waiting for the new comparison.", { exact: false })).toHaveCount(0);
@@ -2623,7 +2654,7 @@ for (const width of [1280, 1440]) {
   });
 }
 
-test("an arrow key to a screenshot with other variant keys adds no tooltip portal to the page", async ({
+test("an arrow key to a screenshot with other variant keys keeps the links and adds no tooltip portal", async ({
   page,
 }) => {
   await page.evaluate(() => {
@@ -2641,8 +2672,9 @@ test("an arrow key to a screenshot with other variant keys adds no tooltip porta
     window.reviewFixture.update(model);
   });
   await page.keyboard.press("ArrowDown");
-  const marks = page.getByRole("toolbar", { name: "Variants" }).getByRole("link");
-  await expect(marks.first()).toHaveAccessibleName(/^Menu\./);
+  const links = variants(page).getByRole("link");
+  await expect(links.first()).toHaveAccessibleName(/^Menu\./);
+  const link = await links.first().elementHandle();
   await page.evaluate(() => {
     window.addedTooltips = 0;
     new MutationObserver((records) => {
@@ -2658,9 +2690,12 @@ test("an arrow key to a screenshot with other variant keys adds no tooltip porta
     }).observe(document.body, { childList: true, subtree: true });
   });
   await page.keyboard.press("ArrowDown");
-  await expect(marks.first()).toHaveAccessibleName(/^Other-0\./);
-  await expect(marks).toHaveCount(2);
+  await expect(links.first()).toHaveAccessibleName(/^Other-0\./);
+  await expect(links).toHaveCount(2);
   await ready(page);
+  // The same link shows the new variant, so a key does not build each link and
+  // its tooltip again.
+  expect(await link?.evaluate((element) => element.isConnected)).toBe(true);
   expect(await page.evaluate(() => window.addedTooltips)).toBe(0);
 });
 
@@ -2698,11 +2733,11 @@ test("each key of today does what it does today, and the ? key opens nothing", a
     await expect(modeButton(page, name)).toHaveAttribute("aria-current", "true");
   }
   await page.keyboard.press("d");
-  await expect(maskSwitch(page)).toHaveAttribute("aria-checked", "false");
+  await expect(maskButton(page)).toHaveAttribute("aria-pressed", "false");
   await page.keyboard.press("d");
-  await expect(maskSwitch(page)).toHaveAttribute("aria-checked", "true");
+  await expect(maskButton(page)).toHaveAttribute("aria-pressed", "true");
   // [ hides the list and shows it again.
-  const list = page.getByRole("navigation", { name: "Screenshots" });
+  const list = screenshotList(page);
   await page.keyboard.press("[");
   await expect(list).toBeHidden();
   await page.keyboard.press("[");
@@ -2742,14 +2777,37 @@ test("page-wide arrows work from body focus and the off switch preserves native 
   await page.keyboard.press("ArrowRight");
   await expect(selected(page)).toHaveAccessibleName(variantNamed("Solid"));
   await page.keyboard.press("ArrowDown");
-  await expect(page.getByRole("heading", { name: /Open menu$/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Open menu", exact: true })).toBeVisible();
   await switchShortcuts(page);
   await page.evaluate(() => document.body.focus());
   await page.keyboard.press("ArrowUp");
-  await expect(page.getByRole("heading", { name: /Open menu$/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Open menu", exact: true })).toBeVisible();
   await page.getByRole("textbox", { name: "Outside search" }).focus();
   await page.keyboard.press("ArrowRight");
   await expect(selected(page)).toHaveAccessibleName(variantNamed("Menu"));
+});
+
+test("an arrow key on a group of the list selects nothing while the shortcuts are off", async ({
+  page,
+}) => {
+  await page.evaluate(() => {
+    const model = window.reviewFixture.model();
+    const variants = model.items[1]?.variants;
+    if (!variants) throw new Error("Missing menu variants.");
+    for (const variant of variants) variant.kind = "pending";
+    window.reviewFixture.update(model);
+  });
+  const group = screenshotList(page).getByRole("button", { name: /^Comparing/ });
+  await expect(group).toBeVisible();
+  await switchShortcuts(page);
+  await group.focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(group).toBeFocused();
+  await expect(row(page, "dialog/open")).toHaveAttribute("aria-current", "true");
+  // A row keeps its keys, as the links of the variants do.
+  await row(page, "dialog/open").focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(row(page, "new/open")).toBeFocused();
 });
 
 test("after the current variant is decoded, the 3 images of the next variant load, and the next step needs no request", async ({
@@ -2893,12 +2951,14 @@ for (const imagesExpired of [false, true]) {
     }, imagesExpired);
     await expect(
       page.getByRole("heading", {
-        name: imagesExpired ? "Image history expired" : "Closed review summary",
+        name: imagesExpired ? "The images are deleted" : "This review is closed",
       }),
     ).toBeVisible();
     await expect(page.locator("[data-stage-pane]")).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Retry images" })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Approve", exact: true })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Load the images again" })).toHaveCount(0);
+    // The page has no image to view and takes no decision, so the bar has the
+    // status line only.
+    await expect(actionBar(page).getByRole("button")).toHaveCount(0);
     await page.keyboard.press("ArrowRight");
     await expect(selected(page)).toHaveAccessibleName(variantNamed("Solid"));
   });
@@ -2927,19 +2987,12 @@ for (const forcedColors of ["none", "active"] as const) {
     const workspace = page.getByLabel("Review workspace", { exact: true });
     const approve = page.getByRole("button", { name: "Approve", exact: true });
     await expect(approve).toBeVisible();
-    const geometry = await workspace.evaluate((element) => {
-      const context = element.querySelector(".review-variant-row")?.getBoundingClientRect();
-      const actions = element.querySelector(".review-actions")?.getBoundingClientRect();
-      if (!context || !actions) throw new Error("Missing review header content.");
-      return {
-        contextBottom: context.bottom,
-        actionsTop: actions.top,
-        right: element.getBoundingClientRect().right,
-        viewport: window.innerWidth,
-      };
-    });
-    expect(geometry.actionsTop).toBeGreaterThanOrEqual(geometry.contextBottom);
-    expect(geometry.right).toBeLessThanOrEqual(geometry.viewport);
+    const context = await variants(page).boundingBox();
+    const actions = await actionBar(page).boundingBox();
+    const shell = await workspace.boundingBox();
+    if (!context || !actions || !shell) throw new Error("Expected the review page on screen.");
+    expect(actions.y).toBeGreaterThanOrEqual(context.y + context.height);
+    expect(shell.x + shell.width).toBeLessThanOrEqual(640);
     await page.evaluate(() => window.reviewFixture.setBehavior("offline"));
     await approve.click();
     await expect(page.getByRole("alert")).toContainText(/not saved/i);
@@ -2950,63 +3003,133 @@ for (const forcedColors of ["none", "active"] as const) {
   });
 }
 
-// #519: a narrow window shows the list in the page, above the variant row, as
-// the lab does, and not in a dialog.
-test("a narrow window shows the list in the page above the variant row", async ({ page }) => {
-  const fontSize = (locator: Locator) =>
-    locator.evaluate((element) => getComputedStyle(element).fontSize);
+// #519: a narrow window shows the list in the page, and not in a dialog. It
+// takes the place of the stage.
+test("a narrow window shows the list in the page, in the place of the stage", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  const screenshots = page.getByRole("navigation", { name: "Screenshots", exact: true });
-  await expect(screenshots).toBeHidden();
-  await page.getByRole("button", { name: "Show list", exact: true }).click();
-  await expect(screenshots).toBeVisible();
+  await expect(screenshotList(page)).toBeHidden();
+  await expect(stage(page)).toBeVisible();
+  await showList(page);
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  expect(await fontSize(screenshots.locator("a[data-row]").first())).toBe("14px");
-  const list = await screenshots.boundingBox();
-  const variants = await page.locator(".review-variant-row").boundingBox();
-  if (!list || !variants) throw new Error("Expected the list and the variant row.");
-  expect(list.y + list.height).toBeLessThanOrEqual(variants.y);
+  await expect(stage(page)).toBeHidden();
+  await expect(rows(page).first()).toHaveCSS("font-size", "14px");
   // A choice of a row closes the list, so the stage is in view again.
-  await screenshots.locator("a[data-row]").nth(1).click();
-  await expect(screenshots).toBeHidden();
-  await expect(page.getByRole("button", { name: "Show list", exact: true })).toBeVisible();
+  await rows(page).nth(1).click();
+  await expect(screenshotList(page)).toBeHidden();
+  await expect(stage(page)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Open menu", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Show the list", exact: true })).toBeVisible();
 });
 
-test("the details dialog sits outside the shell and sets the base text size itself", async ({
+test("the pictures under the stage of a narrow window select a screenshot", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(filmstrip(page)).toHaveCount(4);
+  await expect(filmstrip(page).first()).toHaveAccessibleName(/^dialog\/open\. 7 need review/);
+  await expect(filmstrip(page).first()).toHaveAttribute("aria-current", "true");
+  await filmstrip(page).nth(1).click();
+  await expect(page.getByRole("heading", { name: "Open menu", exact: true })).toBeVisible();
+  await expect(filmstrip(page).nth(1)).toHaveAttribute("aria-current", "true");
+  await expect(filmstrip(page).first()).not.toHaveAttribute("aria-current");
+  // The strip is one Tab stop, and Up and Down take the focus along.
+  const tabStops = page.locator('a[data-row][tabindex="0"]').filter({ visible: true });
+  await expect(tabStops).toHaveCount(1);
+  await filmstrip(page).nth(1).focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(filmstrip(page).nth(2)).toHaveAttribute("aria-current", "true");
+  await expect(filmstrip(page).nth(2)).toBeFocused();
+  await expect(tabStops).toHaveCount(1);
+  await expect(filmstrip(page).nth(2)).toHaveAttribute("tabindex", "0");
+});
+
+test("a row with only a name and a picture of the strip have the mark of the state", async ({
   page,
 }) => {
-  const fontSize = (locator: Locator) =>
-    locator.evaluate((element) => getComputedStyle(element).fontSize);
+  await page.evaluate(() => {
+    const model = window.reviewFixture.model();
+    for (const variant of model.items[1]?.variants ?? []) {
+      variant.kind = "error";
+    }
+    for (const variant of model.items[2]?.variants ?? []) {
+      variant.kind = "changed";
+      variant.verdict = null;
+      variant.decisionDeleted = true;
+    }
+    window.reviewFixture.update(model);
+  });
+  // The mark is after the picture, which can be an icon too. A row with facts
+  // has one mark for each variant.
+  const markOf = async (link: Locator) => link.locator("svg").last().getAttribute("class");
+  await expect(rows(page).nth(1)).toHaveAccessibleName(/failed/);
+  await expect(rows(page).nth(2)).toHaveAccessibleName(/decision deleted/);
+  const open = await markOf(rows(page).first());
+  const failed = await markOf(rows(page).nth(1));
+  const deleted = await markOf(rows(page).nth(2));
+  expect(new Set([open, failed, deleted]).size).toBe(3);
+  await openPopover(page.getByRole("button", { name: /^Display: / }));
+  await page.getByRole("menuitemradio", { name: "Names only", exact: true }).click();
+  await expect(rows(page).first().locator("img")).toHaveCount(0);
+  expect(await markOf(rows(page).nth(1))).toBe(failed);
+  expect(await markOf(rows(page).nth(2))).toBe(deleted);
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole("button", { name: "Details", exact: true }).click();
-  const details = page.getByRole("dialog", { name: "Capture details", exact: true });
-  await expect(details).toBeVisible();
-  expect(await fontSize(details.getByRole("button").first())).toBe("14px");
+  await expect(filmstrip(page).nth(2)).toBeVisible();
+  expect(await markOf(filmstrip(page).nth(1))).toBe(failed);
+  expect(await markOf(filmstrip(page).nth(2))).toBe(deleted);
 });
 
-// The title of the header is a `Text` with a heading element (#519), and not
-// the prose `Heading` with its flow margins. It keeps the size and the place
-// that it had.
-test("the screenshot title of the header keeps its size and its place", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  const title = page
-    .locator(".shell-header")
-    .getByRole("heading", { level: 2, name: /Success dialog$/ });
-  await expect(title).toBeVisible();
-  // The font shorthand has the size, the line height, and the weight.
-  const style = await title.evaluate((element) => {
-    const computed = getComputedStyle(element);
-    return { font: computed.font, margin: computed.margin };
+// Audit decision D-PERF-01: each row in the document makes each key slower.
+test("a long run has only the pictures near the view in the page", async ({ page }) => {
+  await page.evaluate(() => {
+    const model = window.reviewFixture.model();
+    const original = model.items[0];
+    if (!original) throw new Error("Missing first fixture item.");
+    model.items = Array.from({ length: 300 }, (_, index) => ({
+      key: `item-${index}`,
+      name: `Item ${index + 1}`,
+      variants: original.variants.slice(0, 2).map((variant) => ({
+        ...variant,
+        id: `item-${index}-${variant.key}`,
+      })),
+    }));
+    window.reviewFixture.update(model);
   });
-  expect(style.font).toMatch(/\b600 16px \/ 24px /);
-  expect(style.margin).toBe("0px");
-  // The title is in the middle of the header, as the other controls are.
-  const header = await page.locator(".shell-header").boundingBox();
-  const titleBox = await title.boundingBox();
-  if (!header || !titleBox) throw new Error("Expected the header and the title.");
-  expect(
-    Math.abs(titleBox.y + titleBox.height / 2 - (header.y + header.height / 2)),
-  ).toBeLessThanOrEqual(1);
+  await expect(row(page, "item-0")).toBeVisible();
+  // The pictures under the stage are hidden here, and they count too.
+  expect(await page.locator("a[data-row]").count()).toBeLessThan(60);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(screenshotList(page)).toBeHidden();
+  await expect(filmstrip(page).first()).toBeInViewport();
+  expect(await page.locator("a[data-row]").count()).toBeLessThan(60);
+  // The last picture is in the page, and the ones beside it come into the page
+  // with it.
+  const last = page.locator('a[data-row="item-299"]').filter({ visible: true });
+  const neighbor = page.locator('a[data-row="item-297"]').filter({ visible: true });
+  await expect(neighbor).toHaveCount(0);
+  await last.click();
+  await expect(page.getByRole("heading", { name: "Item 300", exact: true })).toBeVisible();
+  await expect(neighbor).toBeInViewport();
+  expect(await page.locator("a[data-row]").count()).toBeLessThan(60);
+});
+
+test("the capture details sit outside the shell and set the base text size themselves", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const details = await openDetails(page);
+  await expect(details.getByRole("term").first()).toHaveCSS("font-size", "14px");
+  // The panel stays inside a narrow window.
+  const box = await details.boundingBox();
+  if (!box) throw new Error("Expected the capture details on screen.");
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(390);
+});
+
+test("the name of the screenshot is a heading under the heading of the run", async ({ page }) => {
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Review of Pull request Dialog focus styles" }),
+  ).toHaveCount(1);
+  await expect(
+    page.getByRole("heading", { level: 2, name: "Success dialog", exact: true }),
+  ).toBeVisible();
 });
 
 test("workspace arrows and screenshot buttons follow the filtered item order", async ({ page }) => {
@@ -3021,20 +3144,51 @@ test("workspace arrows and screenshot buttons follow the filtered item order", a
     addition.name = "Focus addition";
     window.reviewFixture.update(model);
   });
-  await page.getByRole("textbox", { name: "Search screenshots" }).fill("Focus");
-  await expect(page.locator("a[data-row]")).toHaveCount(2);
+  await page.getByRole("searchbox", { name: "Search screenshots" }).fill("Focus");
+  await expect(rows(page)).toHaveCount(2);
   await focusWorkspace(page);
   await page.keyboard.press("ArrowDown");
-  await expect(page.getByRole("heading", { name: /Focus addition$/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Focus addition", exact: true })).toBeVisible();
   await page.keyboard.press("ArrowDown");
   await expect(page.getByRole("button", { name: "Next screenshot", exact: true })).toBeDisabled();
   await page.keyboard.press("ArrowUp");
-  await expect(page.getByRole("heading", { name: /Focus dialog$/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Focus dialog", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Next screenshot", exact: true }).click();
-  await expect(page.getByRole("heading", { name: /Focus addition$/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Focus addition", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Previous screenshot", exact: true }).click();
-  await expect(page.getByRole("heading", { name: /Focus dialog$/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Focus dialog", exact: true })).toBeVisible();
   await callCount(page, 0);
+});
+
+test("Down and Escape in the search go to the rows, and the list says how much it found", async ({
+  page,
+}) => {
+  const search = page.getByRole("searchbox", { name: "Search screenshots" });
+  const found = screenshotList(page).getByRole("status");
+  await expect(found).toHaveText("4 screenshots");
+  await search.fill("menu");
+  await expect(found).toHaveText("1 screenshot");
+  await page.keyboard.press("ArrowDown");
+  await expect(row(page, "menu/open")).toBeFocused();
+  // Down only moved the focus.
+  await expect(selected(page)).toHaveAccessibleName(variantNamed("React"));
+  await search.focus();
+  await page.keyboard.press("Escape");
+  await expect(search).toHaveValue("");
+  await expect(search).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(row(page, "dialog/open")).toBeFocused();
+  // The button to clear the search goes with the text, so the search takes
+  // the focus.
+  await search.fill("nothing like this");
+  await expect(found).toHaveText("Nothing matches “nothing like this”");
+  await screenshotList(page)
+    .getByRole("button", { name: "Clear the search", exact: true })
+    .first()
+    .click();
+  await expect(search).toHaveValue("");
+  await expect(search).toBeFocused();
+  await expect(found).toHaveText("4 screenshots");
 });
 
 test("the advance after a decision selects a screenshot that the filtered list shows", async ({
@@ -3056,32 +3210,31 @@ test("the advance after a decision selects a screenshot that the filtered list s
     removal.source = null;
     window.reviewFixture.update(model);
   });
-  await page.getByRole("textbox", { name: "Search screenshots" }).fill("dialog");
-  await expect(page.locator("a[data-row]")).toHaveCount(2);
+  await page.getByRole("searchbox", { name: "Search screenshots" }).fill("dialog");
+  await expect(rows(page)).toHaveCount(2);
   await focusWorkspace(page);
   await ready(page);
   await page.keyboard.press("a");
   await expect(page.getByText("Saved. 1 variant approved.")).toBeVisible();
   await expect(row(page, "removed/open")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByRole("heading", { name: /Removed dialog$/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Removed dialog", exact: true })).toBeVisible();
 });
 
 test("mobile screenshot filters persist and update navigation while the list is closed", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole("button", { name: "Show list", exact: true }).click();
-  const list = page.getByRole("navigation", { name: "Screenshots", exact: true });
-  const search = list.getByRole("textbox", { name: "Search screenshots" });
+  await showList(page);
+  const search = page.getByRole("searchbox", { name: "Search screenshots" });
   await search.fill("Open menu");
-  await expect(list.locator("a[data-row]")).toHaveCount(1);
-  await page.getByRole("button", { name: "Hide list", exact: true }).click();
-  await expect(list).toBeHidden();
+  await expect(rows(page)).toHaveCount(1);
+  await page.getByRole("button", { name: "Hide the list", exact: true }).click();
+  await expect(screenshotList(page)).toBeHidden();
   const next = page.getByRole("button", { name: "Next screenshot", exact: true });
   // The page shows the first screenshot, which the search hides: Next goes
   // to the first screenshot of the list.
   await next.click();
-  await expect(page.getByRole("heading", { name: /Open menu$/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Open menu", exact: true })).toBeVisible();
   await expect(next).toBeDisabled();
   await expect(
     page.getByRole("button", { name: "Previous screenshot", exact: true }),
@@ -3099,12 +3252,11 @@ test("mobile screenshot filters persist and update navigation while the list is 
   await expect(
     page.getByRole("heading", { name: "Open menu additional", exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Show list", exact: true }).click();
+  await showList(page);
   await expect(search).toHaveValue("Open menu");
-  await expect(list.locator("a[data-row]")).toHaveCount(2);
-  await expect(list.locator('a[data-row][aria-current="true"]')).toContainText(
-    "Open menu additional",
-  );
+  await expect(rows(page)).toHaveCount(2);
+  await expect(row(page, "new/open")).toContainText("Open menu additional");
+  await expect(row(page, "new/open")).toHaveAttribute("aria-current", "true");
   await callCount(page, 0);
 });
 
@@ -3119,6 +3271,8 @@ test("the review shell sets one base text size and no visible text is under 12px
       const element = node.parentElement;
       if (!element || !node.textContent?.trim()) continue;
       if (!element.checkVisibility()) continue;
+      // The stock badge of Ariakit UI has a size of its own.
+      if (element.closest(".ui-badge")) continue;
       smallest = Math.min(smallest, Number.parseFloat(getComputedStyle(element).fontSize));
     }
     const control = document.querySelector("a[data-row]");
@@ -3137,11 +3291,10 @@ test("the review shell sets one base text size and no visible text is under 12px
 test("the list button opens the screenshots at a width between the two layouts", async ({
   page,
 }) => {
-  // The header has the stepper from 48rem, and the sidebar shows from 64rem.
+  // The list shows beside the stage from 64rem.
   await page.setViewportSize({ width: 900, height: 800 });
-  const button = page.getByRole("button", { name: "Show list", exact: true });
+  const button = page.getByRole("button", { name: "Show the list", exact: true });
   await expect(button).toHaveCount(1);
   await button.click();
-  const list = page.getByRole("navigation", { name: "Screenshots", exact: true });
-  await expect(list.getByText("Open menu", { exact: true })).toBeVisible();
+  await expect(row(page, "menu/open")).toContainText("Open menu");
 });

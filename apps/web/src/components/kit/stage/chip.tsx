@@ -1,14 +1,12 @@
 // The state chip of the stage: one badge at its top center. It shows only
 // when the stage is not two loaded images of equal size.
 
-import { cx } from "clava";
 import { MoveHorizontal, MoveVertical, Scaling } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Badge, BadgeLabel, BadgeSlot } from "../../ariakit/components/badge.ariakit.react.tsx";
-import { ProgressCircular } from "../../ariakit/components/progress.ariakit.react.tsx";
+import { Badge, BadgeLabel, BadgeSlot } from "../../ui/badge.tsx";
+import { ProgressCircular } from "../../ui/progress.tsx";
 import { statusStyles } from "../status.tsx";
-import { tertiary } from "../tokens.ts";
 import { formatSize } from "./geometry.ts";
 import type { SizeChange, StageSubject } from "./model.ts";
 
@@ -127,9 +125,9 @@ export function StateChip({ state }: StateChipProps) {
     const label = loading ? "Loading images" : statusStyles.comparing.label;
     // A live region says why a decision waits. The ring is only a picture.
     return (
-      <Badge role="status" $forceRounded>
+      <Badge role="status">
         <BadgeSlot>
-          <ProgressCircular aria-hidden $thickness={0.5} />
+          <ProgressCircular aria-hidden />
         </BadgeSlot>
         <BadgeLabel className={loading ? "sr-only" : undefined}>{label}</BadgeLabel>
       </Badge>
@@ -138,7 +136,7 @@ export function StateChip({ state }: StateChipProps) {
   const chip = getChip(state);
   if (!chip) return null;
   return (
-    <Badge $layer={chip.layer ?? true} $forceRounded className="max-w-full">
+    <Badge $layer={chip.layer ?? true} className="max-w-full">
       <BadgeSlot>
         <chip.icon />
       </BadgeSlot>
@@ -146,7 +144,7 @@ export function StateChip({ state }: StateChipProps) {
           trims its line box, which a flex row does not. */}
       <BadgeLabel className="min-w-0 overflow-x-clip text-ellipsis whitespace-nowrap tabular-nums">
         <span className="font-medium">{chip.label}</span>
-        <span className={cx(tertiary, "ms-1.5")}>{chip.detail}</span>
+        <span className="ms-1.5 ak-ink-60">{chip.detail}</span>
       </BadgeLabel>
     </Badge>
   );

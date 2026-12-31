@@ -1,0 +1,14 @@
+@utility ui-tooltip {
+  /* Allow caller max-w-* utilities to override the wrapping limit. */
+  --tooltip-max-width: --spacing(80);
+  max-width: var(--tooltip-max-width);
+
+  &[data-instant] {
+    @variant ui-closed {
+      /* Hide the outgoing tooltip immediately to avoid overlap. Only
+         transition: none cancels an exit already in progress. The replacement
+         can still animate in. */
+      transition-property: none;
+    }
+  }
+}

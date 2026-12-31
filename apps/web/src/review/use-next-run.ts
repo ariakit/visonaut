@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { getRunReference } from "../components/kit/run-row.tsx";
-import type { ResultNextRun } from "../components/kit/result/result-page.tsx";
 import { awaitsReview } from "../dashboard/run-groups.ts";
 import { fetchRunList } from "../dashboard/run-list.ts";
+import type { ResultNextRun } from "./result.tsx";
 
 /**
  * The next run of the Queue that waits for a decision, for the result page.

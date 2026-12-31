@@ -1,0 +1,32 @@
+/* Boxes like tables and figures lack the leading of text blocks. Exclude cover
+   frames so their margins still reach the frame edges. :where() keeps the
+   exclusions at zero specificity. */
+@custom-variant ui-prose-box {
+  &:where(
+    :not(
+      p,
+      h1,
+      h2,
+      h3,
+      h4,
+      h5,
+      h6,
+      hgroup,
+      ul,
+      ol,
+      menu,
+      dl,
+      address,
+      blockquote,
+      details,
+      hr,
+      section,
+      .ui-prose,
+      .ui-blockquote,
+      .ui-blockquote-figure,
+      .ak-frame-cover
+    )
+  ) {
+    @slot;
+  }
+}

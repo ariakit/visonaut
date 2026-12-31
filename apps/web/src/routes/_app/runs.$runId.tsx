@@ -1,20 +1,11 @@
 import { createFileRoute, useBlocker, useNavigate, useRouter } from "@tanstack/react-router";
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useAccessDenied, useSessionFacts } from "../../app-session.tsx";
 import { pageTitle } from "../../page-title.ts";
-import { AppShell } from "../../components/kit/shell.tsx";
-import {
-  ButtonLabel,
-  ButtonSlot,
-} from "../../components/ariakit/components/button.ariakit.react.tsx";
-import { Text } from "../../components/ariakit/components/text.ariakit.react.tsx";
-import { RotateCcw } from "lucide-react";
-import { ControlButton as Button } from "../../components/control-button.tsx";
-import { Frame } from "../../components/ariakit/components/frame.ariakit.react.tsx";
-import {
-  ShellMain,
-  ShellMainBody,
-} from "../../components/ariakit/components/shell.ariakit.react.tsx";
+import { TriangleAlert } from "lucide-react";
+import { EmptyState } from "../../components/kit/notice.tsx";
+import { AppShell, PageMain } from "../../components/kit/shell.tsx";
+import { Button } from "../../components/ui/button.tsx";
 import { createReviewCommands, loadReviewModel } from "../../review/client.ts";
 import { ReviewCommandError } from "../../review/model.ts";
 import type { ReviewModel, ReviewSelection } from "../../review/model.ts";
@@ -67,16 +58,6 @@ export const Route = createFileRoute("/_app/runs/$runId")({
 
 type RunState = { status: "guest" } | { status: "ready"; model: ReviewModel };
 
-function RunShell({ children }: { children: ReactNode }) {
-  return (
-    <AppShell>
-      <ShellMain>
-        <ShellMainBody className="min-h-[60dvh] items-center">{children}</ShellMainBody>
-      </ShellMain>
-    </AppShell>
-  );
-}
-
 function RunError({ error, reset }: { error: unknown; reset(): void }) {
   const router = useRouter();
   const noAccess = error instanceof ReviewCommandError && error.status === 403;
@@ -91,33 +72,23 @@ function RunError({ error, reset }: { error: unknown; reset(): void }) {
       ? error.message
       : "The run could not be loaded. Please retry.";
   return (
-    <RunShell>
-      <Frame
-        $layer="canvas"
-        $lighten={2}
-        $rounded="2xl"
-        $p={6}
-        $border
-        className="grid gap-4 text-sm"
-      >
-        <Text render={<h1 />} className="text-2xl font-semibold tracking-tight">
-          This run could not be opened
-        </Text>
-        <p role="alert">{message}</p>
-        {/* A grid stretches its children: the button keeps the width of its label. */}
-        <Button
-          className="justify-self-start"
-          onClick={() => {
-            void router.invalidate().then(reset);
-          }}
-        >
-          <ButtonSlot>
-            <RotateCcw />
-          </ButtonSlot>
-          <ButtonLabel>Retry</ButtonLabel>
-        </Button>
-      </Frame>
-    </RunShell>
+    <AppShell>
+      <PageMain>
+        <div role="alert">
+          <EmptyState
+            icon={TriangleAlert}
+            title="This run did not open"
+            action={
+              <Button $layer="brand" onClick={() => void router.invalidate().then(reset)}>
+                Try again
+              </Button>
+            }
+          >
+            {message}
+          </EmptyState>
+        </div>
+      </PageMain>
+    </AppShell>
   );
 }
 

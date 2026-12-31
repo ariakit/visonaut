@@ -2,13 +2,14 @@ import { CloudOff } from "lucide-react";
 import { useRef, useState } from "react";
 import { ClientError, fetchOrFail, readFailure, readSuccess } from "../../client-error.ts";
 import { LiveRegion, useAnnouncement, useKeepFocus, useReadLoop } from "../../page-reads.tsx";
-import { ErrorBand, ErrorBandButton } from "../kit/error-band.tsx";
 import { formatCount } from "../kit/format.ts";
-import { Heading } from "../ariakit/components/heading.ariakit.react.tsx";
-import { PageMain } from "../kit/shell.tsx";
-import { HealthCard } from "./health-card.tsx";
-import { StatusSkeleton } from "./loading.tsx";
-import { Meters } from "./meters.tsx";
+import { Notice } from "../kit/notice.tsx";
+import { PageMain, PageTitle } from "../kit/shell.tsx";
+import { Button } from "../ui/button.tsx";
+import { Heading, HeadingLevel } from "../ui/heading.tsx";
+import { AlertList } from "./alert-list.tsx";
+import { Capacity } from "./capacity.tsx";
+import { Health, StatusSkeleton } from "./health.tsx";
 import { getStatusAlerts, readStatus } from "./status-data.ts";
 import type { OperationsStatus, StatusAlert } from "./status-data.ts";
 
@@ -82,14 +83,14 @@ function getAnnouncement(before: StatusRead | undefined, read: StatusRead, recov
   }
 }
 
-/** `status of 4 min ago`: the age of a status that a failed refresh kept. */
+/** `4 min ago`: the age of a status that a failed refresh kept. */
 function statusAge(readAt: number) {
   const minutes = Math.floor((Date.now() - readAt) / 60_000);
-  if (minutes < 1) return "status of less than 1 min ago";
+  if (minutes < 1) return "less than 1 min ago";
   if (minutes < 60) {
-    return `status of ${minutes} min ago`;
+    return `${minutes} min ago`;
   }
-  return `status of ${Math.floor(minutes / 60)} h ago`;
+  return `${Math.floor(minutes / 60)} h ago`;
 }
 
 export interface StatusPageProps {
@@ -162,56 +163,62 @@ export function StatusPage({ onAccessDenied, onAccess }: StatusPageProps) {
     },
   });
   const tryAgain = () => setReload((value) => value + 1);
+  const retryButton = (
+    <Button disabled={reading} accessibleWhenDisabled onClick={tryAgain}>
+      {reading ? "Trying again…" : "Try again"}
+    </Button>
+  );
   return (
-    <PageMain>
+    <PageMain maxWidth="48rem">
       {/* The live region and the content stay the same elements for each
           state, so the first sentence is said and the focus has a place. */}
       <LiveRegion announcement={announcement} />
-      <div ref={content} tabIndex={-1} className="grid min-w-0 gap-4 outline-none">
-        {/* The health card has the visible `h1` when the page has a status. */}
-        {!read && <Heading className="sr-only">Status</Heading>}
+      <div ref={content} tabIndex={-1} className="grid min-w-0 gap-8 outline-none">
         {!read && !failure && (
-          <section aria-busy="true" aria-label="Loading status">
+          <section aria-busy="true" aria-label="Loading status" className="grid gap-8">
+            <Heading className="sr-only">Status</Heading>
             <StatusSkeleton />
           </section>
         )}
         {!read && failure && (
-          // The page keeps its shape under the band.
-          <div className="grid min-w-0 gap-2">
-            <ErrorBand
+          <>
+            <PageTitle>Status</PageTitle>
+            <Notice
+              tone="danger"
               icon={CloudOff}
-              title="Could not load the status"
-              detail={failure.cause}
-              errorId={failure.reference}
-              action={
-                <ErrorBandButton busy={reading} onClick={tryAgain}>
-                  Try again
-                </ErrorBandButton>
-              }
-            />
-            <StatusSkeleton still />
-          </div>
+              title="The status did not load"
+              reference={failure.reference}
+              action={retryButton}
+            >
+              {failure.cause}
+            </Notice>
+          </>
         )}
         {read && (
           <>
             {failure && (
-              <ErrorBand
+              <Notice
                 tone="warning"
-                // The status is still on screen, so the band waits its turn.
-                role="status"
                 icon={CloudOff}
-                title="Could not refresh the status"
-                detail={`${statusAge(read.readAt)} · ${failure.cause}`}
-                errorId={failure.reference}
-                action={
-                  <ErrorBandButton busy={reading} onClick={tryAgain}>
-                    Try again
-                  </ErrorBandButton>
+                title={
+                  <>
+                    This is the status of{" "}
+                    {/* The age grows with each failed read, and a screen reader
+                        says the notice only when it shows. */}
+                    <span aria-live="off">{statusAge(read.readAt)}</span>
+                  </>
                 }
-              />
+                reference={failure.reference}
+                action={retryButton}
+              >
+                {failure.cause}
+              </Notice>
             )}
-            <HealthCard alerts={read.alerts} hasMore={read.status.hasMore} readAt={read.readAt} />
-            <Meters status={read.status} />
+            <Health alerts={read.alerts} hasMore={read.status.hasMore} readAt={read.readAt} />
+            <HeadingLevel>
+              {read.alerts.length > 0 && <AlertList alerts={read.alerts} />}
+              <Capacity status={read.status} />
+            </HeadingLevel>
           </>
         )}
       </div>

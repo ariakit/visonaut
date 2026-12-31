@@ -14,8 +14,13 @@ export async function openPopover(opener: Locator) {
   const id = await opener.getAttribute("aria-controls");
   const popover = opener.page().locator(`[id="${id}"]`);
   await expect(popover).toBeVisible();
-  // A transition that a later one replaces rejects, and that is fine here.
-  await popover.evaluate((element) =>
-    Promise.all(element.getAnimations().map((animation) => animation.finished.catch(() => {}))),
-  );
+  // A transition that a later one replaces rejects, and that is fine here. An
+  // animation of the scroll position, such as the shadow at the edge of a list,
+  // does not finish with time.
+  await popover.evaluate((element) => {
+    const animations = element
+      .getAnimations()
+      .filter((animation) => animation.timeline === element.ownerDocument.timeline);
+    return Promise.all(animations.map((animation) => animation.finished.catch(() => {})));
+  });
 }

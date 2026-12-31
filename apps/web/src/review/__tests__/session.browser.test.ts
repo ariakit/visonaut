@@ -3,6 +3,7 @@ import type { Page, Request, Route } from "@playwright/test";
 import { compactReviewModel } from "../compact-model.ts";
 import type { ReviewModel } from "../model.ts";
 import { fixtureModel } from "./fixture-model.ts";
+import { reviewBar, statusLine } from "./review-page.ts";
 import { readAgain } from "./visibility.ts";
 
 interface PostedCommand {
@@ -189,7 +190,6 @@ function approve(page: Page) {
   return page.getByRole("button", { name: "Approve", exact: true }).click();
 }
 
-const saveState = (page: Page) => page.locator(".review-save-state");
 const retry = (page: Page) => page.getByRole("button", { name: "Retry same command" });
 const undoButton = (page: Page) => page.getByRole("button", { name: /Undo/ });
 const signInAgain = (page: Page) => page.getByRole("link", { name: "Sign in again" });
@@ -205,11 +205,11 @@ test("a review session that ended is replaced, and the decision saves with no ac
 }) => {
   const service = await openRun(page);
   await approve(page);
-  await expect(saveState(page)).toContainText("Saved. 1 variant approved.");
+  await expect(statusLine(page)).toContainText("Saved. 1 variant approved.");
   // The person signed in again in another tab.
   service.validSessions.clear();
   await approve(page);
-  await expect(saveState(page)).toContainText("Saved. 1 variant approved.");
+  await expect(statusLine(page)).toContainText("Saved. 1 variant approved.");
   await expect(page.getByRole("link", { name: /Solid.*Approved/ })).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(retry(page)).toHaveCount(0);
@@ -229,14 +229,14 @@ test("a review session that ended is replaced, and the decision saves with no ac
 test("the Undo history of the review session that ended is cleared", async ({ page }) => {
   const service = await openRun(page);
   await approve(page);
-  await expect(saveState(page)).toContainText("Saved.");
+  await expect(statusLine(page)).toContainText("Saved.");
   await expect(undoButton(page)).toBeEnabled();
   service.validSessions.clear();
   await approve(page);
   await expect(page.getByRole("link", { name: /Solid.*Approved/ })).toBeVisible();
   // Only the decision of the new session can be undone.
   await undoButton(page).click();
-  await expect(saveState(page)).toContainText("Undo saved.");
+  await expect(statusLine(page)).toContainText("Undo saved.");
   await expect(undoButton(page)).toBeDisabled();
   expect(service.undone).toEqual([`/api/commands/${service.posted[2]?.commandId}/undo`]);
 });
@@ -246,7 +246,7 @@ test("an Undo after the review session ended says so and clears the Undo history
 }) => {
   const service = await openRun(page);
   await approve(page);
-  await expect(saveState(page)).toContainText("Saved.");
+  await expect(statusLine(page)).toContainText("Saved.");
   service.validSessions.clear();
   await undoButton(page).click();
   await expect(page.getByRole("alert")).toContainText(
@@ -256,7 +256,7 @@ test("an Undo after the review session ended says so and clears the Undo history
   await expect(page.getByRole("button", { name: "Retry Undo" })).toHaveCount(0);
   // The next decision starts a new review session and saves.
   await approve(page);
-  await expect(saveState(page)).toContainText("Saved. 1 variant approved.");
+  await expect(statusLine(page)).toContainText("Saved. 1 variant approved.");
 });
 
 test("a decision that the service admitted before the review session ended saves, and it has no Undo", async ({
@@ -269,7 +269,7 @@ test("a decision that the service admitted before the review session ended saves
   service.receipt = "saved";
   service.validSessions.clear();
   await retry(page).click();
-  await expect(saveState(page)).toContainText("Saved. 1 variant approved.");
+  await expect(statusLine(page)).toContainText("Saved. 1 variant approved.");
   // The retry goes out with the ended session and then with the new one.
   expect(service.posted.map((command) => command.reviewSessionId)).toEqual([
     "session-1",
@@ -293,7 +293,7 @@ test("a decision after an admitted one keeps its place in the chain with the new
   await approve(page);
   await expect.poll(() => service.posted.length).toBe(3);
   service.receipt = "saved";
-  await expect(saveState(page)).toContainText("Saved. 1 variant approved.");
+  await expect(statusLine(page)).toContainText("Saved. 1 variant approved.");
   await expect(page.getByRole("link", { name: /React.*Approved/ })).toBeVisible();
   await expect(page.getByRole("link", { name: /Solid.*Approved/ })).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
@@ -307,7 +307,7 @@ test("a decision after an admitted one keeps its place in the chain with the new
 test("the next decision uses the new review session with no second refusal", async ({ page }) => {
   const service = await openRun(page);
   await approve(page);
-  await expect(saveState(page)).toContainText("Saved.");
+  await expect(statusLine(page)).toContainText("Saved.");
   service.validSessions.clear();
   await approve(page);
   await expect(page.getByRole("link", { name: /Solid.*Approved/ })).toBeVisible();
@@ -325,7 +325,7 @@ test("the next decision uses the new review session with no second refusal", asy
 test("a held decision does not go out while another account is signed in", async ({ page }) => {
   const service = await openRun(page);
   await approve(page);
-  await expect(saveState(page)).toContainText("Saved.");
+  await expect(statusLine(page)).toContainText("Saved.");
   // A sign-out, and then a sign-in with another account in another tab.
   service.validSessions.clear();
   service.account = "other-account";
@@ -344,14 +344,14 @@ test("a held decision does not go out while another account is signed in", async
   // The first account signs in again: the retry sends the held decision.
   service.account = "first-account";
   await retry(page).click();
-  await expect(saveState(page)).toContainText("Saved. 1 variant approved.");
+  await expect(statusLine(page)).toContainText("Saved. 1 variant approved.");
   expect(service.posted.at(-1)?.reviewSessionId).toBe("session-4");
 });
 
 test("a 401 keeps the held decision and shows the link Sign in again", async ({ page }) => {
   const service = await openRun(page);
   await approve(page);
-  await expect(saveState(page)).toContainText("Saved.");
+  await expect(statusLine(page)).toContainText("Saved.");
   // The session ended, for example with a sign-out in another tab.
   service.signedIn = false;
   await approve(page);
@@ -369,7 +369,7 @@ test("a 401 keeps the held decision and shows the link Sign in again", async ({ 
   await expect(signInAgain(page)).toBeVisible();
   signInWithSameAccount(service);
   await retry(page).click();
-  await expect(saveState(page)).toContainText("Saved. 1 variant approved.");
+  await expect(statusLine(page)).toContainText("Saved. 1 variant approved.");
   await expect(signInAgain(page)).toHaveCount(0);
   // Each request after the first decision has the held decision, and the
   // last one has the review session of the new sign-in.
@@ -393,7 +393,7 @@ test("a 401 for the start of the first review session keeps the held decision", 
   await expect(signInAgain(page)).toBeVisible();
   service.signedIn = true;
   await retry(page).click();
-  await expect(saveState(page)).toContainText("Saved. 1 variant approved.");
+  await expect(statusLine(page)).toContainText("Saved. 1 variant approved.");
   expect(service.posted).toHaveLength(1);
 });
 
@@ -415,7 +415,7 @@ test("a decision that a page with no review session holds does not go out with a
   expect(service.posted).toHaveLength(0);
   service.account = "first-account";
   await retry(page).click();
-  await expect(saveState(page)).toContainText("Saved. 1 variant approved.");
+  await expect(statusLine(page)).toContainText("Saved. 1 variant approved.");
 });
 
 test("a 401 for the receipt of an admitted decision keeps it and shows the link Sign in again", async ({
@@ -431,7 +431,7 @@ test("a 401 for the receipt of an admitted decision keeps it and shows the link 
   service.receipt = "saved";
   signInWithSameAccount(service);
   await retry(page).click();
-  await expect(saveState(page)).toContainText("Saved. 1 variant approved.");
+  await expect(statusLine(page)).toContainText("Saved. 1 variant approved.");
 });
 
 test("Refresh current state keeps the held decision until its read succeeds", async ({ page }) => {
@@ -448,7 +448,7 @@ test("Refresh current state keeps the held decision until its read succeeds", as
   await expect(retry(page)).toBeVisible();
   service.modelRead = "current";
   await page.getByRole("button", { name: "Refresh current state" }).click();
-  await expect(saveState(page)).toContainText("Current state loaded.");
+  await expect(statusLine(page)).toContainText("Current state loaded.");
   await expect(retry(page)).toHaveCount(0);
   // The decision was dropped, and it did not reach the service.
   expect(service.posted).toHaveLength(0);
@@ -470,9 +470,7 @@ for (const moment of ["admission", "receipt"] as const) {
       "Not saved. A newer run replaced this run.",
     );
     await expect(
-      page
-        .getByRole("region", { name: "Review actions", exact: true })
-        .getByRole("link", { name: "Go to the Queue" }),
+      reviewBar(page).getByRole("link", { name: "Go to the Queue", exact: true }),
     ).toHaveAttribute("href", "/");
     await expect(retry(page)).toHaveCount(0);
   });

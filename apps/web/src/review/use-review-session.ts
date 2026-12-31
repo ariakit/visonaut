@@ -3,7 +3,6 @@ import type { RunClosedReason } from "@visonaut/protocol";
 import { useAppSession } from "../app-session.tsx";
 import { ClientError } from "../client-error.ts";
 import { ReviewCommandError } from "./model.ts";
-import { getRunStateWords } from "./run-words.ts";
 import type {
   ReviewCommand,
   ReviewCommands,
@@ -857,10 +856,6 @@ export function useReviewSession({
     awaitingComparison,
     terminalComparison,
     unsentDecisions,
-    // The state of the run in the words of the pages. A closed run has the
-    // words of the header: its stored cause, or no cause. An earlier
-    // comparison has the words of its comparison.
-    runStatus: getRunStateWords(model.run) ?? runStatusLabel(model.run.status),
     notice,
     announce,
     clearNotice: () => setNotice(null),

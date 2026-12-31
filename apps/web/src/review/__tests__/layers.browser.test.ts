@@ -74,31 +74,30 @@ for (const scheme of schemes) {
         route.fulfill({ json: { events: [], checkedAt: 1, hasMore: false } }),
       );
       await page.goto(`${fixture}?entry=%2F`);
-      const link = page.getByRole("link", { name: "Review", exact: true });
+      const link = page.getByRole("link", { name: "Review 3 changes", exact: true });
       await expect(link).toBeVisible();
       expect(await colorOf(link, "backgroundColor")).toEqual([...brand, 255]);
-      expect(await colorOf(link.getByText("Review"), "color")).toEqual([...white, 255]);
+      expect(await colorOf(link.getByText("Review 3 changes"), "color")).toEqual([...white, 255]);
     });
   });
 }
 
-// A banner is a surface: it paints a background that is not the page color.
-async function expectSurface(page: Page, banner: Locator) {
-  await expect(banner).toBeVisible();
-  const surface = await colorOf(banner, "backgroundColor");
-  const canvas = await colorOf(page.locator(".review-workspace"), "backgroundColor");
+// A notice is a surface: it paints a background that is not the page color.
+async function expectSurface(page: Page, notice: Locator, tone: "neutral" | "warning") {
+  await expect(notice).toBeVisible();
+  const surface = await colorOf(notice, "backgroundColor");
+  const canvas = await colorOf(page.locator("body"), "backgroundColor");
   expect(surface[3]).toBe(255);
   expect(surface).not.toEqual(canvas);
-  // A warning layer is yellow: red and green channels lead the blue channel.
   const [red = 0, green = 0, blue = 0] = surface;
-  expect(Math.min(red, green)).toBeGreaterThan(blue);
-  // The banner asks for a 15% mix.
-  const mix = await banner.evaluate((element) =>
-    getComputedStyle(element).getPropertyValue("--layer-mix").trim(),
-  );
-  expect(mix).toBe("calc((15) * 1%)");
+  if (tone === "warning") {
+    // A warning is yellow: the red and the green channel lead the blue one.
+    expect(Math.min(red, green)).toBeGreaterThan(blue);
+  } else {
+    expect(Math.max(red, green, blue) - Math.min(red, green, blue)).toBeLessThan(16);
+  }
   // The text stays readable on the surface (WCAG AA for body text).
-  const text = await colorOf(banner, "color");
+  const text = await colorOf(notice, "color");
   // The contrast below ignores alpha, so the text must be opaque.
   expect(text[3]).toBe(255);
   expect(contrast(text, surface)).toBeGreaterThanOrEqual(4.5);
@@ -118,7 +117,7 @@ function contrast(first: number[], second: number[]) {
 }
 
 for (const scheme of schemes) {
-  test.describe(`${scheme} scheme banners`, () => {
+  test.describe(`${scheme} scheme notices`, () => {
     test.use({ colorScheme: scheme });
 
     test.beforeEach(async ({ page }) => {
@@ -126,17 +125,17 @@ for (const scheme of schemes) {
       await expect(page.locator('[data-evidence="ready"]')).toBeVisible();
     });
 
-    test("the run error banner is a warning surface", async ({ page }) => {
+    test("the error of a run is a warning surface", async ({ page }) => {
       await page.evaluate(() => {
         const model = window.reviewFixture.model();
         model.run.error = "The comparison cannot use these stored images.";
         window.reviewFixture.update(model);
       });
-      const banner = page.getByRole("alert").filter({ hasText: "cannot use these stored images" });
-      await expectSurface(page, banner);
+      const notice = page.getByRole("alert").filter({ hasText: "cannot use these stored images" });
+      await expectSurface(page, notice, "warning");
     });
 
-    test("the closed run banner is a warning surface", async ({ page }) => {
+    test("the notice of a closed run is a neutral surface", async ({ page }) => {
       await page.evaluate(() => {
         const model = window.reviewFixture.model();
         model.archived = true;
@@ -145,20 +144,20 @@ for (const scheme of schemes) {
           "This closed run is read-only. Its review history remains available.";
         window.reviewFixture.update(model);
       });
-      const banner = page.getByRole("status").filter({ hasText: "closed run is read-only" });
-      await expectSurface(page, banner);
+      const notice = page.getByRole("status").filter({ hasText: "closed run is read-only" });
+      await expectSurface(page, notice, "neutral");
     });
 
-    test("the unavailable review banner is a warning surface", async ({ page }) => {
+    test("the notice of a run that still compares is a neutral surface", async ({ page }) => {
       await page.evaluate(() => {
         const model = window.reviewFixture.model();
         model.reviewReady = false;
         window.reviewFixture.update(model);
       });
-      const banner = page
+      const notice = page
         .getByRole("status")
-        .filter({ hasText: "Review is unavailable until the run is sealed" });
-      await expectSurface(page, banner);
+        .filter({ hasText: "You can decide when each comparison is ready." });
+      await expectSurface(page, notice, "neutral");
     });
   });
 }

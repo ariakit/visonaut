@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import type {} from "./fixture-api.ts";
+import { listRow, statusLine } from "./review-page.ts";
 
 // A run with 41 changed screenshots, as in the measurement of the lab (audit
 // decision D-PERF-02).
@@ -11,6 +12,8 @@ const count = 41;
 // each equal, of 642 elements) and on the Linux runner of CI (the first run).
 // With the Ariakit UI copy of dce9723: 71 and 75 on macOS (5 runs, each
 // equal). With the stage of step 1 of #274: 72 and 81 (5 runs, each equal).
+// With the new design, @ariakit/tailwind 0.3.1, and no patch of it: 109 and 120
+// of 965 elements (5 runs, each equal).
 // A count does not change with the speed of the runner, so the limit is twice
 // the largest count of the first measurement. A rule that restyles the whole
 // page at each selection gives 564. In round 4 of the lab, the hover glider
@@ -28,7 +31,7 @@ async function ready(page: Page) {
 }
 
 function row(page: Page, index: number) {
-  return page.locator(`a[data-row="item-${index}"]`);
+  return listRow(page, `item-${index}`);
 }
 
 test.beforeEach(async ({ page }) => {
@@ -93,7 +96,7 @@ test("one arrow key and one approval recalculate the style of a few elements", a
     await ready(page);
   });
   const approval = await largestRecalc("a", async () => {
-    await expect(page.locator(".review-save-state")).toHaveText("Saved. 1 variant approved.");
+    await expect(statusLine(page)).toHaveText("Saved. 1 variant approved.");
   });
   expect(arrow).toBeLessThan(recalcLimit);
   expect(approval).toBeLessThan(recalcLimit);

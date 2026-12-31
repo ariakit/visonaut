@@ -1,60 +1,36 @@
-import { cx } from "clava";
-import { ArrowUpRight, Check, TriangleAlert } from "lucide-react";
+import { ArrowUpRight, Check, CircleArrowRight, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
-import { Button, ButtonLabel, ButtonSlot } from "../ariakit/components/button.ariakit.react.tsx";
-import { HeadingLevel } from "../ariakit/components/heading.ariakit.react.tsx";
-import { List, ListItem } from "../ariakit/components/list.ariakit.react.tsx";
-import { Text } from "../ariakit/components/text.ariakit.react.tsx";
-import { ErrorBand, ErrorBandButton } from "../kit/error-band.tsx";
+import { getExternalLinkProps } from "../kit/controls.tsx";
 import { shortSha } from "../kit/format.ts";
-import { getExternalLinkProps, PageTitle } from "../kit/shell.tsx";
-import { SkeletonLine } from "../kit/skeleton-line.tsx";
-import { StatusPill } from "../kit/status.tsx";
-import { EmptyState, Sheet, Skeleton } from "../kit/surfaces.tsx";
-import { iconStroke, mono, secondary } from "../kit/tokens.ts";
+import { EmptyState } from "../kit/notice.tsx";
+import { PageTitle } from "../kit/shell.tsx";
+import { Button, ButtonLabel, ButtonSlot } from "../ui/button.tsx";
+import { Frame } from "../ui/frame.tsx";
+import { HeadingLevel } from "../ui/heading.tsx";
+import { List, ListItem } from "../ui/list.tsx";
+import { Skeleton, SkeletonBox, SkeletonLine } from "../ui/skeleton.tsx";
+import { Text } from "../ui/text.tsx";
 import { getPullUrl, getWorkflowsUrl } from "./pull-data.ts";
 import type { PullRead } from "./pull-data.ts";
 
-// A long title takes a second line, and the GitHub button stays beside it.
-const titleRow = "flex-nowrap!";
-// Each state of the page is one row: the state at the start and the action at
-// the end. In a narrow sheet the action takes a row of its own.
-const sheetRow = "flex min-w-0 flex-wrap items-center gap-x-4 gap-y-3";
-const sheetAction = "ms-auto flex-none";
-
 interface GitHubButtonProps {
-  repository: string;
-  pullNumber: string;
+  href: string;
+  children: string;
+  primary?: boolean;
 }
 
-function GitHubButton({ repository, pullNumber }: GitHubButtonProps) {
+function GitHubButton({ href, children, primary }: GitHubButtonProps) {
   return (
     <Button
-      $size="sm"
-      $border
-      render={<a {...getExternalLinkProps(getPullUrl(repository, pullNumber))} />}
+      $layer={primary ? "brand" : undefined}
+      $lightnessPush={primary ? undefined : true}
+      render={<a {...getExternalLinkProps(href)} />}
     >
-      <ButtonLabel>GitHub</ButtonLabel>
+      <ButtonLabel>{children}</ButtonLabel>
       <ButtonSlot>
-        <ArrowUpRight strokeWidth={iconStroke} />
+        <ArrowUpRight />
       </ButtonSlot>
     </Button>
-  );
-}
-
-interface CheckAgainProps {
-  /** True while a read runs. */
-  busy: boolean;
-  onClick: () => void;
-}
-
-// Only a pending capture waits for an answer. A failed or closed run gets its
-// next answer from a new check, which has its own link.
-function CheckAgain({ busy, onClick }: CheckAgainProps) {
-  return (
-    <ErrorBandButton busy={busy} onClick={onClick}>
-      Check again
-    </ErrorBandButton>
   );
 }
 
@@ -64,38 +40,30 @@ export interface WaitingPullProps {
   /** True while a read runs. */
   reading: boolean;
   onCheckAgain: () => void;
-  /** The band of a failed later read. It lies between the title and the state. */
+  /** The notice of a failed later read. */
   band?: ReactNode;
 }
 
-/**
- * The pull request page for a run that is not ready: the title, the commit,
- * and the attempt, then one sheet with the state and one action. It lists no
- * other run. A run that is ready opens its review at once.
- */
+/** The page of a pull request whose review is not ready. */
 export function WaitingPull({ pull, pullNumber, reading, onCheckAgain, band }: WaitingPullProps) {
   const { repository, title, headSha, attempt } = pull;
   return (
     <>
       <PageTitle
-        // Without a title the heading has the number: `Pull request #7754`.
-        prefix={title ? `#${pullNumber}` : undefined}
-        className={titleRow}
-        meta={
-          (headSha || attempt) && (
-            <span>
-              {headSha && <span className={mono}>{shortSha(headSha)}</span>}
-              {headSha && attempt && " · "}
-              {attempt && `attempt ${attempt}`}
-            </span>
-          )
+        description={
+          <span className="flex flex-wrap gap-x-3">
+            {title && <span>{`#${pullNumber}`}</span>}
+            {headSha && <Text $font="mono">{shortSha(headSha)}</Text>}
+            {attempt && attempt > 1 && <span>{`Attempt ${attempt}`}</span>}
+          </span>
         }
-        actions={<GitHubButton repository={repository} pullNumber={pullNumber} />}
+        actions={
+          <GitHubButton href={getPullUrl(repository, pullNumber)}>Pull request</GitHubButton>
+        }
       >
         {title ?? `Pull request #${pullNumber}`}
       </PageTitle>
       {band}
-      {/* The title block holds the `h1`. */}
       <HeadingLevel>
         <PullState pull={pull} reading={reading} onCheckAgain={onCheckAgain} />
       </HeadingLevel>
@@ -103,148 +71,101 @@ export function WaitingPull({ pull, pullNumber, reading, onCheckAgain, band }: W
   );
 }
 
-interface PullStateProps {
-  pull: PullRead;
-  reading: boolean;
-  onCheckAgain: () => void;
-}
+type PullStateProps = Pick<WaitingPullProps, "pull" | "reading" | "onCheckAgain">;
 
 function PullState({ pull, reading, onCheckAgain }: PullStateProps) {
   if (pull.state === "not-required") {
     return (
-      <Sheet>
-        <EmptyState bare $p="1rem" icon={Check} tone="success" title="No visual review needed">
-          No screenshots were captured for this pull request
-        </EmptyState>
-      </Sheet>
+      <EmptyState icon={Check} tone="success" title="No visual review needed">
+        This pull request changes nothing that a screenshot can show.
+      </EmptyState>
     );
   }
   if (pull.state === "failed") {
     return (
-      <ErrorBand
-        // The state lasts until a new workflow run, so the band waits its turn.
-        role="status"
+      <EmptyState
         icon={TriangleAlert}
-        title="Capture failed"
-        detail="rerun the visual tests in CI"
+        title="The capture failed"
         action={
-          <ErrorBandButton
-            icon={<ArrowUpRight strokeWidth={iconStroke} />}
-            render={
-              <a {...getExternalLinkProps(pull.workflowUrl ?? getWorkflowsUrl(pull.repository))} />
-            }
-          >
-            Open workflow
-          </ErrorBandButton>
+          <GitHubButton primary href={pull.workflowUrl ?? getWorkflowsUrl(pull.repository)}>
+            Open the workflow
+          </GitHubButton>
         }
-      />
+      >
+        Run the visual tests again in the CI. The review opens from the new attempt.
+      </EmptyState>
     );
   }
   if (pull.state === "replaced") {
     return (
-      <Sheet className={sheetRow}>
-        <StatusPill status="replaced" />
-        <Text className={secondary}>The run closed before its screenshots were complete.</Text>
-      </Sheet>
+      <EmptyState icon={CircleArrowRight} title="This attempt was replaced">
+        It closed before its screenshots were complete. Open the review from the newest check of the
+        pull request.
+      </EmptyState>
     );
   }
-  return <Steps checkAgain={<CheckAgain busy={reading} onClick={onCheckAgain} />} />;
-}
-
-interface StepsProps {
-  checkAgain: ReactNode;
-}
-
-// The three steps to a review. The page opens the review when the run is
-// ready. The answer has no count, so half a ring says that the capture runs.
-function Steps({ checkAgain }: StepsProps) {
   return (
-    <Sheet className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
-      {/* The steps are one row: the list is a grid, so it flows in columns.
-          A row of a list keeps room before its marker, so the list starts
-          that much earlier and the first marker lies on the sheet padding. */}
-      <List
-        aria-label="Steps"
-        className="-ms-1.5 grid-flow-col auto-cols-max justify-start gap-x-6"
-      >
-        <ListItem progress={0.5}>Capture</ListItem>
-        <ListItem checked={false}>Compare</ListItem>
-        <ListItem checked={false}>Review</ListItem>
+    <Frame $layer $border $rounded="2xl" $p={6} className="grid justify-items-start gap-6">
+      <List $marker="circle" guide aria-label="Steps to the review">
+        <ListItem progress="indeterminate">
+          <p className="font-medium">Capture</p>
+          <Text $ink={70} render={<p />}>
+            The CI takes a screenshot of each component.
+          </Text>
+        </ListItem>
+        <ListItem checked={false}>
+          <Text $ink={70} $weight="medium" render={<p />}>
+            Compare
+          </Text>
+          <Text $ink={60} render={<p />}>
+            Each screenshot is compared with the baseline.
+          </Text>
+        </ListItem>
+        <ListItem checked={false}>
+          <Text $ink={70} $weight="medium" render={<p />}>
+            Review
+          </Text>
+          <Text $ink={60} render={<p />}>
+            This page opens the review when it is ready.
+          </Text>
+        </ListItem>
       </List>
-      <div className="flex items-center gap-3">
-        <Text className={secondary}>Opens when ready</Text>
-        {checkAgain}
-      </div>
-    </Sheet>
+      <Button $lightnessPush disabled={reading} accessibleWhenDisabled onClick={onCheckAgain}>
+        {reading ? "Checking…" : "Check again"}
+      </Button>
+    </Frame>
   );
 }
 
 export interface WaitingPullSkeletonProps {
   /** The number from the address. It shows at once, before any data. */
   pullNumber: string;
-  /** The repository, when the page already knows it. Without it, no GitHub button. */
+  /** The repository, when the page already knows it. */
   repository?: string;
-  /** A still shape under an `ErrorBand`. */
-  still?: boolean;
-  /** The `ErrorBand` of a failed load. It lies over the sheet, under the title. */
+  /** The notice of a failed load, in the place of the shape. */
   band?: ReactNode;
 }
 
-/**
- * The shape of the page before the pull request loads. The number is the
- * only fact that the address holds, so it shows at once. Blocks hold the
- * place of the title, the commit, and the sheet.
- */
-export function WaitingPullSkeleton({
-  pullNumber,
-  repository,
-  still,
-  band,
-}: WaitingPullSkeletonProps) {
+/** The shape of the page before the pull request loads. */
+export function WaitingPullSkeleton({ pullNumber, repository, band }: WaitingPullSkeletonProps) {
   return (
     <>
       <PageTitle
-        prefix={`#${pullNumber}`}
-        className={titleRow}
-        meta={<SkeletonLine soft still={still} className="w-36" />}
         actions={
-          repository ? <GitHubButton repository={repository} pullNumber={pullNumber} /> : undefined
+          repository && (
+            <GitHubButton href={getPullUrl(repository, pullNumber)}>Pull request</GitHubButton>
+          )
         }
       >
-        <span className="sr-only"> Pull request</span>
-        {/* A span, so the block can lie in the heading after the number. */}
-        <Skeleton
-          still={still}
-          render={<span />}
-          className="inline-block h-[0.75em] w-48 align-baseline"
-        />
+        {`Pull request #${pullNumber}`}
       </PageTitle>
-      {band ? (
-        <div className="grid min-w-0 gap-2">
-          {band}
-          <WaitingSheetSkeleton still={still} />
-        </div>
-      ) : (
-        <WaitingSheetSkeleton still={still} />
+      {band}
+      {!band && (
+        <Skeleton aria-hidden className="grid gap-4">
+          <SkeletonLine className="w-48" />
+          <SkeletonBox className="h-48 rounded-2xl" />
+        </Skeleton>
       )}
     </>
-  );
-}
-
-interface WaitingSheetSkeletonProps {
-  still?: boolean;
-}
-
-function WaitingSheetSkeleton({ still }: WaitingSheetSkeletonProps) {
-  return (
-    <Sheet aria-hidden className={sheetRow}>
-      {/* The box of a status pill. */}
-      <Skeleton still={still} $rounded="full" $forceRounded className="h-5.5 w-24" />
-      <SkeletonLine soft still={still} className="w-28" />
-      {/* The padding and the line box of the button that replaces it. */}
-      <Skeleton still={still} $rounded="md" $p={2} className={cx(sheetAction, "w-24")}>
-        <div className="h-lh" />
-      </Skeleton>
-    </Sheet>
   );
 }

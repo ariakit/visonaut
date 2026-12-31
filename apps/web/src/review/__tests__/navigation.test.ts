@@ -5,7 +5,6 @@ import {
   applySavedReview,
   decisionConflict,
   nextPending,
-  verdictLabel,
   withUnchangedItems,
 } from "../navigation.ts";
 import { fixtureModel } from "./fixture-model.ts";
@@ -204,19 +203,4 @@ test("an approval of the whole screenshot keeps each approval of the screenshot"
   // A rejection of the whole screenshot changes each variant, so the page
   // reads the model again when the receipt has no revision for one.
   expect(applySavedReview(model, { ...command, verdict: "rejected" }, result)).toBeNull();
-});
-
-test("a copied approval names the pull request where a person approved it", () => {
-  const copied = {
-    ...variant("light", "changed"),
-    verdict: "approved" as const,
-    source: "human" as const,
-  };
-  expect(verdictLabel({ ...copied, copiedFrom: { runId: "run-7", pullRequestNumber: 7999 } })).toBe(
-    "Approved in #7999",
-  );
-  expect(verdictLabel({ ...copied, copiedFrom: { runId: "run-7" } })).toBe(
-    "Approved in an earlier run",
-  );
-  expect(verdictLabel(copied)).toBe("Approved");
 });

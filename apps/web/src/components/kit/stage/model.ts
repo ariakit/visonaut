@@ -137,7 +137,7 @@ export function hasMaskLayer(subject: Pick<StageSubject, "current" | "mask" | "r
 export const modeNames: Record<ViewMode, string> = {
   new: "Current",
   original: "Baseline",
-  side: "Two panes",
+  side: "Side by side",
   swipe: "Swipe",
   overlay: "Overlay",
 };

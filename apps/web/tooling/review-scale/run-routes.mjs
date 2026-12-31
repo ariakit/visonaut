@@ -34,7 +34,7 @@ function files(directory, pattern = /\.(js|css|wasm|html)$/u) {
 
 async function imageReady(page) {
   await page.waitForFunction(() => {
-    const image = document.querySelector('[data-evidence="ready"] img[alt="New image"]');
+    const image = document.querySelector('[data-evidence="ready"] img[alt^="Current: "]');
     return image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0;
   });
   await page.evaluate(

@@ -15,17 +15,17 @@ export const InsideShellContext = createContext(false);
 export function ErrorScreen() {
   const insideShell = useContext(InsideShellContext);
   const message = (
-    <main className="col-span-full mx-auto grid w-full max-w-xl justify-items-start gap-4 px-4 py-8 sm:py-16">
+    <main className="col-span-full mx-auto grid w-full max-w-sm justify-items-center gap-4 px-4 py-24 text-center">
       {/* React moves a title element to the head of the document. */}
       <title>Error · Visonaut</title>
-      <h1 className="text-2xl font-semibold tracking-tight">This page could not be shown</h1>
-      <p role="alert" className="ak-ink-60">
-        A part of Visonaut did not load or did not work. Reload the page to try again.
+      <h1 className="text-xl font-semibold">This page did not load</h1>
+      <p role="alert" className="ak-ink-70">
+        A part of Visonaut is missing. Reload the page to get it again.
       </p>
       <button
         type="button"
         onClick={() => window.location.reload()}
-        className="ak-layer-brand rounded-lg px-4 py-2 font-medium"
+        className="ak-layer ak-layer-brand rounded-lg px-4 py-2 font-medium"
       >
         Reload
       </button>
@@ -33,10 +33,10 @@ export function ErrorScreen() {
   );
   if (insideShell) return message;
   return (
-    <div className="ak-layer-canvas min-h-dvh text-sm">
+    <div className="ak-layer ak-layer-canvas min-h-dvh text-sm">
       <header className="flex h-12 items-center px-4">
         <a href="/" className="font-semibold">
-          visonaut
+          Visonaut
         </a>
       </header>
       {message}

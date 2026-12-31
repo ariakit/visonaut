@@ -1,4 +1,137 @@
-@import "@fontsource-variable/inter";
-@import "@fontsource-variable/jetbrains-mono";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
 @import "tailwindcss";
-@import "./components/ariakit/styles/ui.css";
+@import "./components/ui/ui.css";
+@import "./components/ui/active.css";
+@import "./components/ui/check-mark.css";
+@import "./components/ui/heading.css";
+@import "./components/ui/kbd.css";
+@import "./components/ui/link.css";
+@import "./components/ui/progress.css";
+@import "./components/ui/prose.css";
+@import "./components/ui/disclosure.css";
+@import "./components/ui/scroller.css";
+@import "./components/ui/button.css";
+@import "./components/ui/segment.css";
+@import "./components/ui/separator.css";
+@import "./components/ui/shell.css";
+@import "./components/ui/skeleton.css";
+@import "./components/ui/slot-frame.css";
+@import "./components/ui/control.css";
+@import "./components/ui/input.css";
+@import "./components/ui/choice.css";
+@import "./components/ui/avatar.css";
+@import "./components/ui/badge.css";
+@import "./components/ui/carousel.css";
+@import "./components/ui/list.css";
+@import "./components/ui/nav.css";
+@import "./components/ui/popover.css";
+@import "./components/ui/combobox.css";
+@import "./components/ui/dialog.css";
+@import "./components/ui/table.css";
+@import "./components/ui/tooltip.css";
+
+/* The style of the screenshot rows, which a script in the head of the review
+   page sets before the first paint. Pictures are the default. */
+@custom-variant rows-gallery (html[data-rows="gallery"] &);
+@custom-variant rows-names (html[data-rows="names"] &);
+/* The reviewer hid the list. The same script sets it. */
+@custom-variant list-closed (html[data-list="false"] &);
+
+/* With default, the values of your own theme win, also when their file comes
+   before this one, such as the file of a shared package. */
+@theme default {
+  --color-canvas: oklch(99.33% 0.0011 197.14);
+  --color-brand: oklch(56.7% 0.1546 248.5156);
+  --color-primary: var(--color-brand);
+  --color-secondary: oklch(65.59% 0.2118 354.31);
+  --color-success: var(--color-green-700);
+  --color-warning: var(--color-yellow-500);
+  /* Keep this red close to the brand color in lightness and chroma so both
+     buttons have similar weight in either scheme. */
+  --color-danger: oklch(58% 0.16 25);
+
+  --font-sans:
+    "Geist Variable", ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji",
+    "Segoe UI Symbol", "Noto Color Emoji";
+  --font-mono:
+    "Geist Mono Variable", Menlo, Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace;
+
+  --radius: 0.25em;
+  --spacing-px: 1px;
+
+  --duration-overshoot: 500ms;
+  /* Curve from easingwizard.com, shared through the ease-overshoot utility. */
+  --ease-overshoot: linear(
+    0,
+    0.008 1.1%,
+    0.031 2.2%,
+    0.129 4.8%,
+    0.257 7.2%,
+    0.671 14.2%,
+    0.789 16.5%,
+    0.881 18.6%,
+    0.957 20.7%,
+    1.019 22.9%,
+    1.063 25.1%,
+    1.094 27.4%,
+    1.114 30.7%,
+    1.112 34.5%,
+    1.018 49.9%,
+    0.99 59.1%,
+    1
+  );
+}
+
+/* Tailwind CSS has an old default for --radius that it never writes into the
+   CSS. It can replace the one above, and then the variable would not exist. Each
+   declaration of --radius wins over this initial value. */
+@property --radius {
+  syntax: "*";
+  inherits: true;
+  initial-value: 0.25em;
+}
+
+@theme default inline {
+  --radius-none: 0;
+  --radius-xs: calc(var(--radius) * 0.5);
+  --radius-sm: calc(var(--radius) * 1);
+  --radius-md: calc(var(--radius) * 1.5);
+  --radius-lg: calc(var(--radius) * 2);
+  --radius-xl: calc(var(--radius) * 3);
+  --radius-2xl: calc(var(--radius) * 4);
+  --radius-3xl: calc(var(--radius) * 6);
+  --radius-4xl: calc(var(--radius) * 8);
+  --radius-full: calc(var(--radius) * infinity);
+
+  /* Interpolate from medium to semibold as contrast rises from 0 to 100. Inline
+     the value so it reads each subtree's own --contrast. */
+  --font-weight-adaptive: calc(500 + var(--contrast, 0));
+}
+
+:root {
+  @variant dark {
+    --color-canvas: oklch(19.34% 0.0091 264.28);
+    --color-success: var(--color-green-700);
+    --color-warning: var(--color-yellow-400);
+  }
+}
+
+html,
+body {
+  @apply font-sans min-h-dvh antialiased;
+}
+
+body {
+  @apply ak-layer ak-layer-canvas;
+}
+
+body > * {
+  @apply ak-dark:scheme-dark;
+}
+
+/* Leave this step unregistered so each control resolves em in its own font.
+   Smaller list rows then get less padding. */
+:root {
+  --spacing-em: 0.25em;
+}

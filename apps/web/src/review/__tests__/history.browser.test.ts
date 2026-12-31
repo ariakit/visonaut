@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
 import { openPopover } from "./popover.ts";
+import { getRunGroup, getRunRows } from "./run-table.ts";
 
 const fixture = "/src/review/__tests__/route-fixture.html";
 const hour = 60 * 60_000;
@@ -120,35 +121,43 @@ test("History has one row for each pull request, by day, and the earlier runs fo
     pull(7001, { createdAt: now - 20 * 24 * hour }),
   ]);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("History");
-  // Three days, each with its label as an `h2` and its group of rows.
-  await expect(page.getByRole("heading", { level: 2 })).toHaveText([
-    "Today",
-    "Yesterday",
-    "Sep 19",
+  // Three days in one table, each with its label and the number of its rows.
+  await expect(page.getByRole("table", { name: "Runs by day" }).getByRole("rowheader")).toHaveText([
+    "Today1",
+    "Yesterday1",
+    "Sep 191",
   ]);
   await expect(rows(page)).toHaveCount(3);
-  const today = page.getByRole("group", { name: "Today" });
-  const newest = today.getByRole("link");
-  await expect(newest).toHaveAccessibleName(/^Needs review: Change of pull request 7754/);
-  await expect(newest).toContainText(/#7754 · .*attempt 3 · .*1 h ago/);
-  // The fold is a button beside the row, not a control in the link.
+  const today = getRunRows(getRunGroup(page, "Today"));
+  await expect(today).toHaveCount(1);
+  await expect(today.getByRole("link")).toHaveAccessibleName(
+    "Needs review: Change of pull request 7754, #7754, attempt 3",
+  );
+  await expect(today.getByRole("cell").nth(0)).toContainText("#7754 · attempt 3");
+  await expect(today.getByRole("cell").nth(3)).toHaveText("1 h ago");
+  // The fold is a button beside the link of the row, not a control in it.
   const fold = today.getByRole("button", { name: "2 earlier runs of #7754" });
   await expect(fold).toHaveText("2 earlier");
   await expect(fold).toHaveAttribute("aria-expanded", "false");
   await fold.click();
   await expect(fold).toHaveAttribute("aria-expanded", "true");
-  await expect(today.getByRole("link")).toHaveCount(3);
-  // An earlier run says why it closed, and its mark has its last result.
-  await expect(today.getByRole("link").nth(1)).toContainText("Replaced");
-  await expect(today.getByRole("link").nth(2)).toHaveAccessibleName(/^Passed: /);
-  await fold.click();
-  await expect(today.getByRole("link")).toHaveCount(1);
-  await expect(page.getByRole("group", { name: "Yesterday" }).getByRole("link")).toHaveText(
-    /^main 0123456.*Passed$/,
+  await expect(today).toHaveCount(3);
+  // An earlier run says why it closed, and its name has its last result.
+  await expect(today.nth(1).getByRole("cell").nth(2)).toHaveText("Replaced");
+  await expect(today.nth(1).getByRole("link")).toHaveAccessibleName(/^Replaced: .*, attempt 2$/);
+  await expect(today.nth(2).getByRole("cell").nth(2)).toHaveText("Replaced");
+  await expect(today.nth(2).getByRole("link")).toHaveAccessibleName(
+    "Passed: Change of pull request 7754, #7754",
   );
-  // The line under the list says how many runs the page has, one time.
-  await expect(page.getByRole("main")).toContainText("5 runs");
-  await expect(page.getByRole("main").getByRole("table")).toHaveCount(0);
+  // The click on the fold did not open the run under it.
+  expect(await location(page)).toBe("/history");
+  await fold.click();
+  await expect(today).toHaveCount(1);
+  const yesterday = getRunRows(getRunGroup(page, "Yesterday"));
+  await expect(yesterday.getByRole("link")).toHaveAccessibleName("Passed: Main 0123456");
+  await expect(yesterday.getByRole("cell").nth(2)).toHaveText("Passed");
+  // The line under the title says how many runs the page has, one time.
+  await expect(page.getByText("5 runs", { exact: true })).toHaveCount(1);
   for (const time of await page.getByRole("main").locator("time").all()) {
     await expect(time).toHaveAttribute("dateTime", /^\d{4}-\d\d-\d\dT/);
   }
@@ -156,8 +165,8 @@ test("History has one row for each pull request, by day, and the earlier runs fo
 
 test("a click on any place of a History row opens the run", async ({ page }) => {
   await openHistory(page, [pull(7001)]);
-  const row = rows(page);
-  await expect(row).toHaveAttribute("href", "/runs/run-7001-1");
+  const row = getRunRows(page.getByRole("table", { name: "Runs by day" }));
+  await expect(row.getByRole("link")).toHaveAttribute("href", "/runs/run-7001-1");
   const box = await row.boundingBox();
   if (!box) throw new Error("The row has no box.");
   await row.click({ position: { x: box.width - 4, y: box.height - 4 } });
@@ -169,29 +178,41 @@ test("the result filter counts a closed run by its last result, and the filter f
 }) => {
   const now = Date.now();
   await openHistory(page, [
-    pull(7754, { attempt: 2, createdAt: now - hour }),
+    pull(7754, { attempt: 3, createdAt: now - hour }),
+    pull(7754, {
+      attempt: 2,
+      state: "superseded",
+      closedReason: "replaced",
+      createdAt: now - 2 * hour,
+    }),
     pull(7754, {
       attempt: 1,
       state: "superseded",
       closedReason: "replaced",
-      createdAt: now - 2 * hour,
+      createdAt: now - 3 * hour,
     }),
     pull(7001, {
       state: "superseded",
       closedReason: "pull-request-closed",
       closedState: "passed",
-      createdAt: now - 3 * hour,
+      createdAt: now - 4 * hour,
     }),
   ]);
   const filter = page.getByRole("combobox", { name: "Result" });
   await openPopover(filter);
-  await expect(page.getByRole("option")).toHaveText(["All results3", "Passed2", "Replaced1"]);
+  await expect(page.getByRole("option")).toHaveText(["All results4", "Passed2", "Replaced2"]);
   await page.getByRole("option", { name: /^Replaced/ }).click();
   await expect.poll(() => location(page)).toBe("/history?state=superseded");
-  // The one replaced run is an earlier run of its pull request. The page shows it.
-  await expect(rows(page)).toHaveCount(1);
-  await expect(rows(page)).toContainText(["Replaced"]);
-  await expect(page.getByRole("main")).toContainText("1 of 3 runs");
+  // The two replaced runs are of one pull request, so one of them is in its
+  // fold. The page shows both.
+  await expect(rows(page)).toHaveCount(2);
+  await expect(rows(page).nth(0)).toHaveAccessibleName(/^Replaced: .*, attempt 2$/);
+  await expect(rows(page).nth(1)).toHaveAccessibleName(/^Replaced: .*, #7754$/);
+  await expect(page.getByRole("button", { name: "1 earlier run of #7754" })).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
+  await expect(page.getByRole("main")).toContainText("2 of 4 runs");
 });
 
 test("the sort is a search parameter, and the oldest day comes first with it", async ({ page }) => {
@@ -210,12 +231,14 @@ test("the sort is a search parameter, and the oldest day comes first with it", a
   await expect(rows(page)).toHaveCount(1);
 });
 
-test("a search with no result names the text, and Clear search shows each run again", async ({
+test("a search with no result names the text, and Clear the search shows each run again", async ({
   page,
 }) => {
   await openHistory(page, [pull(7001), pull(7002)], "/history?q=datepicker");
-  await expect(page.getByRole("heading", { name: 'No runs match "datepicker"' })).toBeVisible();
-  await page.getByRole("button", { name: "Clear search" }).click();
+  await expect(
+    page.getByRole("heading", { name: "No run matches “datepicker”", level: 2 }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Clear the search" }).click();
   await expect(rows(page)).toHaveCount(2);
   const search = page.getByRole("searchbox", { name: "Search runs" });
   await expect(search).toHaveValue("");
@@ -230,13 +253,18 @@ test("a search with no result names the text, and Clear search shows each run ag
   await expect(search).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(search).not.toBeFocused();
+  // The button in the field goes with the text, so the field takes the focus.
+  await search.fill("7001");
+  await page.getByRole("button", { name: "Clear search", exact: true }).click();
+  await expect(search).toHaveValue("");
+  await expect(search).toBeFocused();
 });
 
-test("History with no run says so, and its controls are off", async ({ page }) => {
+test("History with no run says so, and has no controls", async ({ page }) => {
   await openHistory(page, []);
   await expect(page.getByRole("heading", { name: "No runs yet", level: 2 })).toBeVisible();
-  await expect(page.getByRole("main")).toContainText("Runs appear after the first capture");
-  await expect(page.getByRole("searchbox", { name: "Search runs" })).toBeDisabled();
+  await expect(page.getByRole("main")).toContainText("Each capture of the CI shows here");
+  await expect(page.getByRole("searchbox", { name: "Search runs" })).toHaveCount(0);
 });
 
 test("History shows its shape while the first read runs, and no loading sentence", async ({
@@ -265,7 +293,7 @@ test("History shows its shape while the first read runs, and no loading sentence
   await expect(page.getByLabel("Loading runs")).toHaveCount(0);
 });
 
-test("a failed first read of History shows the band over the shape of the list", async ({
+test("a failed first read of History shows its cause, and Try again shows the list", async ({
   page,
 }) => {
   let fail = true;
@@ -281,11 +309,17 @@ test("a failed first read of History shows the band over the shape of the list",
         }),
   );
   await page.goto(entry("/history"));
-  await expect(page.getByRole("alert")).toHaveText("Could not load runs");
-  await expect(page.getByRole("searchbox", { name: "Search runs" })).toBeDisabled();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("History");
+  await expect(page.getByRole("alert")).toContainText("The runs did not load");
+  await expect(page.getByRole("alert")).toContainText("The service is temporarily unavailable.");
+  // Nothing loads while the error shows, and there is no list to search.
+  await expect(page.getByLabel("Loading runs")).toHaveCount(0);
+  await expect(page.getByRole("searchbox", { name: "Search runs" })).toHaveCount(0);
   fail = false;
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(rows(page)).toHaveCount(1);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByRole("searchbox", { name: "Search runs" })).toBeEnabled();
 });
 
 for (const scheme of ["light", "dark"] as const) {

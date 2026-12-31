@@ -6,6 +6,7 @@ import type {
   ReviewSelection,
   ReviewVariant,
 } from "./model.ts";
+import { orderVariants } from "./variant-order.ts";
 
 export function needsReview(variant: ReviewVariant) {
   if (variant.kind === "unchanged") return false;
@@ -42,7 +43,7 @@ export function withUnchangedItems(
       const known = new Set(current.variants.map((variant) => variant.key));
       const added = item.variants.filter((variant) => !known.has(variant.key));
       if (added.length) {
-        merged[index] = { ...current, variants: [...current.variants, ...added] };
+        merged[index] = { ...current, variants: orderVariants([...current.variants, ...added]) };
       }
     }
   }
@@ -248,21 +249,4 @@ export function nextPending(
     }
   }
   return null;
-}
-
-export function verdictLabel(variant: ReviewVariant) {
-  if (variant.kind === "error") return "Comparison error";
-  if (variant.kind === "pending") return "Comparing";
-  if (variant.kind === "unchanged") return "Unchanged";
-  if (variant.verdict === "rejected") return "Rejected";
-  if (variant.verdict === "approved" && variant.source === "automatic") {
-    return "Accepted automatically";
-  }
-  if (variant.verdict === "approved" && variant.copiedFrom) {
-    const { pullRequestNumber } = variant.copiedFrom;
-    return pullRequestNumber ? `Approved in #${pullRequestNumber}` : "Approved in an earlier run";
-  }
-  if (variant.verdict === "approved") return "Approved";
-  if (variant.decisionDeleted) return "Decision deleted";
-  return "Needs review";
 }

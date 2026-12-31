@@ -61,7 +61,7 @@ export async function run(chromium) {
     "review/use-evidence.ts",
     "components/kit/stage/stage.tsx",
     "styles.css",
-    "components/ariakit/components/shell.ariakit.react.tsx",
+    "components/ui/shell.tsx",
   ];
   const result = {
     measuredAt: new Date().toISOString(),
