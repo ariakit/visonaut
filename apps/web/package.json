@@ -27,7 +27,7 @@
     "@visonaut/protocol": "workspace:*",
     "@visonaut/security": "workspace:*",
     "@visonaut/service": "workspace:*",
-    "better-auth": "1.7.30",
+    "better-auth": "1.7.32",
     "clava": "0.7.5",
     "lucide-react": "1.96.0",
     "react": "19.3.1",
