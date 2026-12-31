@@ -1277,12 +1277,12 @@ let releaseFirstPage = () => {};
  */
 async function unchangedRun(
   page: Page,
-  { changed = true, failing = [] as number[], held = false, moreZeta = 0 } = {},
+  { changed = true, failing = [] as number[], held = false, moreZeta = 0, morePages = 0 } = {},
 ) {
   const model = fixtureModel();
   model.items = changed ? model.items.slice(1) : [];
   model.counts = { pending: 2, rejected: 0, approved: 2 };
-  model.unchanged = { count: 3, pages: 2 };
+  model.unchanged = { count: 3 + morePages, pages: 2 + morePages };
   const source = fixtureModel().items[0]?.variants[0];
   if (!source) {
     throw new Error("Fixture variant is missing.");
@@ -1310,6 +1310,9 @@ async function unchangedRun(
         variants: [unchanged("Light")],
       })),
     ],
+    ...Array.from({ length: morePages }, (_, index) => [
+      { key: `omega/page-${index}`, name: `Omega ${index + 1}`, variants: [unchanged("Light")] },
+    ]),
   ];
   const requests: string[] = [];
   let running = 0;
@@ -1324,17 +1327,18 @@ async function unchangedRun(
   );
   await page.route("**/api/runs/run-42/captures*", async (route) => {
     const query = new URL(route.request().url()).searchParams;
-    requests.push(query.toString());
+    // Other requests can start before this one ends, so it keeps its number.
+    const requestNumber = requests.push(query.toString());
     running += 1;
     pageRequestPeak = Math.max(pageRequestPeak, running);
-    if (requests.length === 1) {
+    if (requestNumber === 1) {
       await first;
     }
     // Each answer takes some time, so that requests at the same time show.
     await new Promise((resolve) => setTimeout(resolve, 50));
     running -= 1;
     // `failing` has the numbers of the page requests that fail, from 1.
-    if (failing.includes(requests.length)) {
+    if (failing.includes(requestNumber)) {
       // The answer of the service for a capture list that does not agree with the stored rows.
       return route.fulfill({
         status: 409,
@@ -1609,7 +1613,7 @@ test("a link to a screenshot that the run does not have selects a changed screen
 test("a link whose page loads after the reviewer left it keeps the status of the list", async ({
   page,
 }) => {
-  await unchangedRun(page, { failing: [1] });
+  await unchangedRun(page, { failing: [2] });
   await page.goto(runUrl("/runs/run-42?item=zeta%2Funchanged"));
   const failure = page.getByRole("alert").filter({ hasText: "unchanged" });
   await expect(failure).toHaveText(unchangedFailure);
@@ -1643,7 +1647,38 @@ test("a search loads each page of the unchanged screenshots", async ({ page }) =
   await expect(listRow(page, "zeta/unchanged")).toBeVisible();
   await expect(listRow(page, "menu/open")).toHaveCount(0);
   expect(requests).toEqual(["page=0", "page=1"]);
-  expect(pageRequestPeak).toBe(1);
+});
+
+test("a run with many pages of unchanged screenshots loads three pages at a time", async ({
+  page,
+}) => {
+  const requests = await unchangedRun(page, { morePages: 5 });
+  await page.goto(runUrl("/runs/run-42"));
+  await expect(listRow(page, "menu/open")).toBeVisible();
+  await page.getByRole("searchbox", { name: "Search screenshots" }).pressSequentially("omega");
+  await expect(listRow(page, "omega/page-4")).toBeVisible();
+  expect(requests).toEqual([0, 1, 2, 3, 4, 5, 6].map((number) => `page=${number}`));
+  expect(pageRequestPeak).toBe(3);
+});
+
+test("a page that fails stops the pages that did not start, and only the missing pages load again", async ({
+  page,
+}) => {
+  const requests = await unchangedRun(page, { failing: [2], morePages: 5 });
+  await page.goto(runUrl("/runs/run-42"));
+  await expect(listRow(page, "menu/open")).toBeVisible();
+  await page.getByRole("searchbox", { name: "Search screenshots" }).fill("omega");
+  const failure = page.getByRole("alert").filter({ hasText: "unchanged" });
+  await expect(failure).toHaveText(unchangedFailure);
+  const before = [...requests];
+  expect(before.length).toBeLessThan(7);
+  await failure.getByRole("button", { name: "Try again" }).click();
+  await expect(listRow(page, "omega/page-4")).toBeVisible();
+  await expect(failure).toHaveCount(0);
+  // The failed page is asked for two times, and each other page one time.
+  expect(requests.filter((request) => request === "page=1")).toHaveLength(2);
+  expect(requests).toHaveLength(8);
+  expect(new Set(requests).size).toBe(7);
 });
 
 test("a search whose first page fails asks one time for each change that follows the failure", async ({
@@ -1653,17 +1688,17 @@ test("a search whose first page fails asks one time for each change that follows
   await page.goto(runUrl("/runs/run-42"));
   await expect(listRow(page, "menu/open")).toBeVisible();
   const search = page.getByRole("searchbox", { name: "Search screenshots" });
-  // 4 changes of the text wait behind the first request, which then fails.
+  // 4 changes of the text wait behind the first load, whose first request then fails.
   await search.pressSequentially("zeta");
   releaseFirstPage();
   await expect(page.getByRole("alert").filter({ hasText: "unchanged" })).toHaveText(
     unchangedFailure,
   );
   await page.waitForLoadState("networkidle");
-  expect(requests).toEqual(["page=0"]);
+  expect(requests).toEqual(["page=0", "page=1"]);
   await search.press("Backspace");
   await expect(listRow(page, "zeta/unchanged")).toBeVisible();
-  expect(requests).toEqual(["page=0", "page=0", "page=1"]);
+  expect(requests).toEqual(["page=0", "page=1", "page=0"]);
 });
 
 test("a page after the first one that fails loads again with Try again", async ({ page }) => {
@@ -1693,7 +1728,7 @@ test("the open list of a narrow page shows the failure of its search, and loads 
   await failure.getByRole("button", { name: "Try again" }).click();
   await expect(listRow(page, "zeta/unchanged")).toBeVisible();
   await expect(failure).toHaveCount(0);
-  expect(requests).toEqual(["page=0", "page=0", "page=1"]);
+  expect(requests).toEqual(["page=0", "page=1", "page=0"]);
 });
 
 test("a status of the changes loads no page of the unchanged screenshots", async ({ page }) => {
@@ -1754,7 +1789,7 @@ test("a page of unchanged screenshots that fails to load shows the failure and l
   await items.getByRole("button", { name: /^alpha/ }).click();
   await expect(listRow(page, "alpha/unchanged")).toBeVisible();
   await expect(failure).toHaveCount(0);
-  expect(requests).toEqual(["page=0", "page=0", "page=1"]);
+  expect(requests).toEqual(["page=0", "page=1", "page=0"]);
 });
 
 test("a decision for the whole item saves when the selected variant is an unchanged one", async ({

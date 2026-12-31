@@ -3,6 +3,12 @@ import { ReviewCommandError } from "./model.ts";
 import type { ReviewCapturePlace, ReviewCommands, ReviewItem, ReviewModel } from "./model.ts";
 import { withUnchangedItems } from "./navigation.ts";
 
+/**
+ * The page requests that run at the same time. A request reads much on the
+ * server, so a run with many pages does not ask for all of them at once.
+ */
+const parallelPages = 3;
+
 interface UnchangedScreenshotsParams {
   model: ReviewModel;
   commands: ReviewCommands;
@@ -17,7 +23,7 @@ export interface UnchangedScreenshots {
   failed: boolean;
   /** The page of the selected screenshot is not yet known. */
   locating: boolean;
-  /** Loads each page that is not loaded, one request at a time. */
+  /** Loads each page that is not loaded, a few requests at a time. */
   loadAll(): void;
 }
 
@@ -30,8 +36,8 @@ function hasPlace(items: ReviewItem[], selection: { itemKey: string; variantKey?
 
 /**
  * The unchanged screenshots of a run. The first response does not have them.
- * They load one page at a time: when the reviewer selects them in the status
- * select of the list, searches, or follows a link to one of them.
+ * They load in pages, a few at a time: when the reviewer selects them in the
+ * status select of the list, searches, or follows a link to one of them.
  */
 export function useUnchangedScreenshots({
   model,
@@ -52,10 +58,10 @@ export function useUnchangedScreenshots({
     };
   }, []);
 
-  // Each load goes through this one queue, so one request runs at a time. A
-  // request reads much on the server, and each change of the search text asks
-  // for each page. A failure also drops the loads that wait in the queue, so
-  // only a new action of the reviewer asks again.
+  // Each load goes through this one queue, because each change of the search
+  // text asks for each page. The requests of one load run in parallel. A
+  // failure stops the requests that did not start, and it drops the loads that
+  // wait in the queue, so only a new action of the reviewer asks again.
   const queue = useRef(Promise.resolve());
   const failures = useRef(0);
   const load = useCallback(
@@ -64,11 +70,16 @@ export function useUnchangedScreenshots({
       queue.current = queue.current.then(async () => {
         if (failures.current !== failuresBefore) return;
         setStatus("loading");
-        for (const place of places) {
+        const waiting = places.filter(
+          (place) => !("page" in place) || (place.page < total && !loaded.current.has(place.page)),
+        );
+        let failed = false;
+        const loadNext = async (): Promise<void> => {
           if (!mounted.current) return;
+          if (failed) return;
+          const place = waiting.shift();
+          if (!place) return;
           const numbered = "page" in place;
-          if (numbered && place.page >= total) continue;
-          if (numbered && loaded.current.has(place.page)) continue;
           try {
             const answer = await commands.capturePage(place);
             loaded.current.add(answer.page);
@@ -78,16 +89,22 @@ export function useUnchangedScreenshots({
             // That is no failure: the page then selects another screenshot.
             const absent = !numbered && error instanceof ReviewCommandError && error.status === 404;
             if (!absent) {
-              failures.current += 1;
-              setStatus("failed");
+              failed = true;
               return;
             }
           }
           if (!numbered) {
             setLocated(JSON.stringify([place.itemKey, place.variantKey]));
           }
+          return loadNext();
+        };
+        await Promise.all(Array.from({ length: parallelPages }, loadNext));
+        // The failure shows after the last request ends, so a request of this
+        // load cannot fail after Try again and drop the new load.
+        if (failed) {
+          failures.current += 1;
         }
-        setStatus("idle");
+        setStatus(failed ? "failed" : "idle");
       });
     },
     [commands, total],
