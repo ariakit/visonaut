@@ -6,11 +6,13 @@ import type {} from "./fixture-api.ts";
 import { fixtureModel } from "./fixture-model.ts";
 import { openPopover } from "./popover.ts";
 import {
+  expectVariant,
   chooseDecision,
   decisionArrow,
   reviewBar,
   screenshotList,
   selectedVariant,
+  variantPicker,
   statusLine,
 } from "./review-page.ts";
 
@@ -137,9 +139,7 @@ for (const path of ["Shift+A", "menu item"] as const) {
     );
     await expect(selectedVariant(page)).toHaveAccessibleName(/^React\./);
     for (const key of targets) {
-      await expect(
-        page.getByRole("link", { name: new RegExp(`^${key}\\. Needs review`) }),
-      ).toBeVisible();
+      await expectVariant(page, new RegExp(`^${key}\\. Needs review`));
     }
     // One command, and one Undo of it.
     const calls = await page.evaluate(() => window.reviewFixture.calls);
@@ -436,7 +436,7 @@ test("the first item of each arrow decides for the selected variant only", async
   // The menu goes, and the page has its keys again.
   await expect(page.getByRole("menu")).toHaveCount(0);
   await page.keyboard.press("a");
-  await expect(page.getByRole("link", { name: "Dark. Approved", exact: true })).toBeVisible();
+  await expectVariant(page, /^Dark\. Approved/);
   expect(await page.evaluate(() => window.reviewFixture.calls)).toMatchObject([
     { verdict: "rejected", targets: [{ id: "row-React" }] },
     { verdict: "approved", targets: [{ id: "row-Solid" }] },
@@ -710,7 +710,7 @@ for (const [width, height, floor] of [
     };
     /** The rows of the page follow each other, so that none covers another. */
     const expectNoOverlap = async () => {
-      const variants = await visibleBox(page.getByRole("toolbar", { name: "Variants" }));
+      const variants = await visibleBox(variantPicker(page));
       const imageBox = await visibleBox(image);
       const pictures = await visibleBox(filmstrip);
       const bar = await visibleBox(reviewBar(page));

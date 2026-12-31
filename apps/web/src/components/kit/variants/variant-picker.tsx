@@ -1,16 +1,18 @@
 import * as ak from "@ariakit/react";
 import { cx } from "clava";
-import { Moon, Sun } from "lucide-react";
-import { useId, useLayoutEffect, useRef } from "react";
-import type { KeyboardEvent } from "react";
-import { ButtonGroup } from "../../ui/button-group.tsx";
+import { ChevronDown, ChevronLeft, ChevronRight, Moon, Sun } from "lucide-react";
+import { Fragment, useId, useLayoutEffect, useRef, useState } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 import { Button, ButtonLabel, ButtonSlot } from "../../ui/button.tsx";
+import { Popover, PopoverDisclosure, PopoverProvider, PopoverScroller } from "../../ui/popover.tsx";
 import { Text } from "../../ui/text.tsx";
-import { Hint } from "../controls.tsx";
+import { Hint, IconButton } from "../controls.tsx";
+import { useShortcuts } from "../keys.tsx";
 import { PlaceLink } from "../place.tsx";
-import { getVariantMatrix } from "../session.ts";
-import type { SessionItem, SessionVariant } from "../session.ts";
+import { getVariantTable } from "../session.ts";
+import type { SessionItem, SessionVariant, VariantTable } from "../session.ts";
 import { getStripStatusName, StatusGlyph } from "../status.tsx";
+import { overlayText } from "../tokens.ts";
 import { getStateWord, getVariantKey, getVariantName } from "./model.ts";
 
 export interface VariantPickerProps {
@@ -20,161 +22,279 @@ export interface VariantPickerProps {
   className?: string;
 }
 
-function getShortcut(variant: SessionVariant) {
-  const key = getVariantKey(variant);
-  return key ? [key] : undefined;
+/** A variant in the column of another one, some rows above or below it. */
+function findInColumn(
+  { rows, tone }: VariantTable<SessionVariant>,
+  variant: SessionVariant,
+  step: 1 | -1,
+) {
+  const start = rows.findIndex((row) => row.cells.some((cell) => cell.includes(variant)));
+  const column = rows[start]?.cells.findIndex((cell) => cell.includes(variant)) ?? -1;
+  // A row can have no variant in this column.
+  for (let i = start + step; i >= 0 && i < rows.length; i += step) {
+    const cell = rows[i]?.cells[column];
+    const same = cell?.find((entry) => !tone || entry.axes[tone] === variant.axes[tone]);
+    const found = same ?? cell?.[0];
+    if (found) return found.index;
+  }
+  return undefined;
 }
 
-interface MatrixMarkProps {
-  item: SessionItem;
-  entry: SessionVariant;
-  id: string;
-  selected: boolean;
-  /** Shows the name in place of the color scheme. */
-  named: boolean;
-  onSelect(index: number): void;
+interface VariantTableViewProps {
+  table: VariantTable<SessionVariant>;
+  renderMark(entry: SessionVariant, children?: ReactNode): ReactNode;
 }
 
-/** A link to one variant: its color scheme or its name, and its state. */
-function MatrixMark({ item, entry, id, selected, named, onSelect }: MatrixMarkProps) {
-  const Icon = entry.axes.colorScheme === "dark" ? Moon : Sun;
+/** The variants with a column for each browser. One row needs no labels. */
+function VariantTableView({ table, renderMark }: VariantTableViewProps) {
+  const { columns, rows, tone } = table;
+  const hasLabels = rows.length > 1;
   return (
-    <Hint label={`${getStateWord(entry)}: ${entry.name}`} shortcut={getShortcut(entry)}>
-      <Button
-        $p={1.5}
-        $selectedOffset={2}
-        aria-label={getVariantName(entry)}
-        aria-current={selected ? "true" : undefined}
-        render={
-          <ak.ToolbarItem
-            id={id}
-            render={
-              <PlaceLink
-                itemKey={item.key}
-                variantKey={entry.key}
-                onSelect={() => onSelect(entry.index)}
-              />
-            }
-          />
-        }
-      >
-        {named ? (
-          <ButtonLabel className="max-w-48">{entry.name}</ButtonLabel>
-        ) : (
-          <ButtonSlot $ink={70}>
-            <Icon />
-          </ButtonSlot>
-        )}
-        <ButtonSlot>
-          <StatusGlyph status={getStripStatusName(entry)} decorative />
-        </ButtonSlot>
-      </Button>
-    </Hint>
+    <div
+      className="grid w-max items-center gap-x-4 gap-y-0.5"
+      style={{
+        gridTemplateColumns: `repeat(${columns.length + (hasLabels ? 1 : 0)}, max-content)`,
+      }}
+    >
+      {hasLabels && <span />}
+      {columns.map((column) => (
+        <Text key={column} $ink={70} className="px-1.5">
+          {column}
+        </Text>
+      ))}
+      {rows.map((row) => (
+        <Fragment key={row.label}>
+          {hasLabels && (
+            <Text $ink={70} className="pe-2">
+              {row.label}
+            </Text>
+          )}
+          {row.cells.map((cell, index) => (
+            <div key={columns[index]} className="flex gap-0.5">
+              {cell.map((entry) =>
+                renderMark(
+                  entry,
+                  tone && (
+                    <ButtonSlot $ink={70}>
+                      {entry.axes[tone] === "dark" ? <Moon /> : <Sun />}
+                    </ButtonSlot>
+                  ),
+                ),
+              )}
+            </div>
+          ))}
+        </Fragment>
+      ))}
+    </div>
   );
+}
+
+interface VariantMarksProps extends Omit<VariantPickerProps, "className"> {
+  onPick(index: number): void;
+  onClose(): void;
 }
 
 /**
- * The control that selects a variant of the screenshot: each browser with its
- * light and its dark variant. The variants are one toolbar, and the selected
- * one is its Tab stop. Left, Right, Home, and End on a variant select another
- * one in the order on screen, also while the keys of the page are off, and the
- * focus follows the selection.
+ * The links to the variants, in the popup. They are one toolbar, and the
+ * selected one is its Tab stop. The arrow keys, Home, and End select another
+ * one, also while the keys of the page are off, and the focus follows the
+ * selection. A click picks a variant.
  */
-export function VariantPicker({ item, variant, onSelect, className }: VariantPickerProps) {
+function VariantMarks({ item, variant, onSelect, onPick, onClose }: VariantMarksProps) {
   const root = useRef<HTMLDivElement>(null);
+  const { enabled } = useShortcuts();
   const baseId = useId();
   const getMarkId = (index: number) => `${baseId}-${index}`;
   const selectedId = getMarkId(variant.index);
-  // The page has room only for the rows with a change, and for the selected one.
-  const matrix = getVariantMatrix(item.variants);
-  const rows = (matrix ?? [{ label: "", variants: item.variants }]).filter(
-    (row) =>
-      row.variants.includes(variant) || row.variants.some((entry) => entry.status !== "unchanged"),
-  );
+  const table = getVariantTable(item.variants);
+
+  const getTarget = (key: string) => {
+    if (key === "ArrowLeft") return variant.index - 1;
+    if (key === "ArrowRight") return variant.index + 1;
+    if (key === "Home") return 0;
+    if (key === "End") return item.variants.length - 1;
+    if (key === "ArrowUp") return table ? findInColumn(table, variant, -1) : variant.index - 1;
+    if (key === "ArrowDown") return table ? findInColumn(table, variant, 1) : variant.index + 1;
+    return undefined;
+  };
 
   // The capture phase runs before the keys of the toolbar, which would move the
-  // focus alone, and before the keys of the page.
+  // focus alone.
   const onKeyDownCapture = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented) return;
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    const last = item.variants.length - 1;
-    const targets: Partial<Record<string, number>> = {
-      ArrowLeft: variant.index - 1,
-      ArrowRight: variant.index + 1,
-      Home: 0,
-      End: last,
-    };
-    const target = targets[event.key];
-    if (target == null) return;
+    // The tooltip of the focused variant would take the first Escape.
+    if (event.key === "Escape") {
+      onClose();
+      return;
+    }
+    // The page leaves its number keys to the popup, which is a dialog.
+    const numbered = enabled
+      ? item.variants.find((entry) => getVariantKey(entry) === event.key)
+      : undefined;
+    const isArrow = /^(Arrow(Left|Right|Up|Down)|Home|End)$/.test(event.key);
+    if (!isArrow && !numbered) return;
     // At either end, the key does nothing. A held key does not repeat the
     // selection, as the keys of the page do not.
     event.preventDefault();
     if (event.repeat) return;
-    if (target < 0 || target > last) return;
+    const target = numbered?.index ?? getTarget(event.key);
+    if (target == null || !item.variants[target]) return;
     onSelect(target);
   };
 
   // Enter must not select the variant of before again.
   useLayoutEffect(() => {
     const box = root.current;
-    if (!box) return;
-    const active = box.ownerDocument.activeElement;
-    if (!active || !box.contains(active)) return;
+    const active = box?.ownerDocument.activeElement;
+    if (!box || !active || !box.contains(active)) return;
     const current = box.ownerDocument.getElementById(selectedId);
     if (!current || current === active) return;
-    current.focus({ preventScroll: true });
+    current.focus();
   }, [selectedId]);
 
-  // The selected variant stays in view. Only the toolbar scrolls:
-  // `scrollIntoView` would also scroll the page.
-  useLayoutEffect(() => {
-    const box = root.current;
-    const current = box?.ownerDocument.getElementById(selectedId);
-    if (!box || !current) return;
-    const boxRect = box.getBoundingClientRect();
-    const currentRect = current.getBoundingClientRect();
-    // The padding of the toolbar, which keeps the focus ring on screen.
-    const gutter = 4;
-    if (currentRect.top < boxRect.top + gutter) {
-      box.scrollTop -= boxRect.top + gutter - currentRect.top;
-    } else if (currentRect.bottom > boxRect.bottom - gutter) {
-      box.scrollTop += currentRect.bottom - boxRect.bottom + gutter;
-    }
-  }, [selectedId, item.key]);
+  const renderMark = (entry: SessionVariant, children?: ReactNode) => {
+    const key = getVariantKey(entry);
+    return (
+      <Hint
+        // The key is a place and not a variant, so another screenshot keeps the
+        // tooltips and only changes their props.
+        key={entry.index}
+        label={`${getStateWord(entry)}: ${entry.name}`}
+        shortcut={key ? [key] : undefined}
+      >
+        <Button
+          $p={1.5}
+          $selectedOffset={2}
+          aria-label={getVariantName(entry)}
+          aria-current={entry === variant ? "true" : undefined}
+          render={
+            <ak.ToolbarItem
+              id={getMarkId(entry.index)}
+              render={
+                <PlaceLink
+                  itemKey={item.key}
+                  variantKey={entry.key}
+                  onSelect={() => onPick(entry.index)}
+                />
+              }
+            />
+          }
+        >
+          {children}
+          <ButtonSlot>
+            <StatusGlyph status={getStripStatusName(entry)} decorative />
+          </ButtonSlot>
+        </Button>
+      </Hint>
+    );
+  };
 
   return (
     // The selection sets the Tab stop. A focus alone does not move it.
     <ak.ToolbarProvider activeId={selectedId} setActiveId={() => {}}>
-      <ak.Toolbar
-        ref={root}
-        aria-label="Variants"
-        onKeyDownCapture={onKeyDownCapture}
-        className={cx(
-          "-m-1 flex max-h-[7rem] flex-wrap items-center gap-x-4 gap-y-1 overflow-y-auto overscroll-contain p-1 [scrollbar-width:thin]",
-          className,
-        )}
-      >
-        {/* The keys are places and not variants, so a new screenshot keeps the
-            tooltips and only changes their props. */}
-        {rows.map((row, rowIndex) => (
-          <div key={rowIndex} className="flex items-center gap-1.5 whitespace-nowrap">
-            {row.label && <Text $ink={70}>{row.label}</Text>}
-            <ButtonGroup $p="none" $gap="xs" $layout={matrix ? undefined : "wrap"}>
-              {row.variants.map((entry, index) => (
-                <MatrixMark
-                  key={index}
-                  item={item}
-                  entry={entry}
-                  id={getMarkId(entry.index)}
-                  selected={entry === variant}
-                  named={!matrix}
-                  onSelect={onSelect}
-                />
-              ))}
-            </ButtonGroup>
+      <ak.Toolbar ref={root} aria-label="Variants" onKeyDownCapture={onKeyDownCapture}>
+        {table ? (
+          <VariantTableView table={table} renderMark={renderMark} />
+        ) : (
+          <div className="grid">
+            {item.variants.map((entry) =>
+              renderMark(
+                entry,
+                <ButtonLabel $grow className="text-start">
+                  {entry.name}
+                </ButtonLabel>,
+              ),
+            )}
           </div>
-        ))}
+        )}
       </ak.Toolbar>
     </ak.ToolbarProvider>
+  );
+}
+
+/**
+ * The control that selects a variant of the screenshot: the name and the state
+ * of the selected one, a step to each side, and a popup with all of them. It is
+ * one line high for any number of variants.
+ */
+export function VariantPicker({ item, variant, onSelect, className }: VariantPickerProps) {
+  const [open, setOpen] = useState(false);
+  const { index, name } = variant;
+  const count = item.variants.length;
+  const positionWidth = `${String(count).length * 2 + 1}ch`;
+  return (
+    <div role="group" aria-label="Variant" className={cx("flex items-center gap-0.5", className)}>
+      <IconButton
+        label="Previous variant"
+        shortcut={["←"]}
+        icon={<ChevronLeft />}
+        disabled={index <= 0}
+        accessibleWhenDisabled
+        onClick={() => onSelect(index - 1)}
+      />
+      <PopoverProvider open={open} setOpen={setOpen} placement="bottom">
+        <PopoverDisclosure
+          $border
+          className="min-w-0"
+          aria-label={getVariantName(variant)}
+          aria-description={`${index + 1} of ${count}`}
+        >
+          <ButtonSlot>
+            <StatusGlyph status={getStripStatusName(variant)} decorative />
+          </ButtonSlot>
+          {/* The names of all variants hold the width, so nothing moves at a step. */}
+          <ButtonLabel className="grid max-w-80 grid-cols-[minmax(0,1fr)] text-start *:col-start-1 *:row-start-1 *:truncate">
+            {item.variants.map((entry) => (
+              <span key={entry.index} aria-hidden className="invisible">
+                {entry.name}
+              </span>
+            ))}
+            <span>{name}</span>
+          </ButtonLabel>
+          <ButtonSlot $kind="text">
+            <Text
+              $ink={60}
+              className="text-end tabular-nums"
+              style={{ minWidth: positionWidth }}
+            >{`${index + 1}/${count}`}</Text>
+          </ButtonSlot>
+          <ButtonSlot $size="sm">
+            <ChevronDown />
+          </ButtonSlot>
+        </PopoverDisclosure>
+        <Popover
+          portal
+          unmountOnHide
+          gutter={8}
+          aria-label="Variants"
+          className={cx(
+            overlayText,
+            "flex max-h-(--popover-available-height) max-w-[min(44rem,95vw)] flex-col",
+          )}
+        >
+          <PopoverScroller>
+            <VariantMarks
+              item={item}
+              variant={variant}
+              onSelect={onSelect}
+              onPick={(target) => {
+                onSelect(target);
+                setOpen(false);
+              }}
+              onClose={() => setOpen(false)}
+            />
+          </PopoverScroller>
+        </Popover>
+      </PopoverProvider>
+      <IconButton
+        label="Next variant"
+        shortcut={["→"]}
+        icon={<ChevronRight />}
+        disabled={index === count - 1}
+        accessibleWhenDisabled
+        onClick={() => onSelect(index + 1)}
+      />
+    </div>
   );
 }

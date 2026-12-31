@@ -3,6 +3,12 @@ import type { Locator, Page } from "@playwright/test";
 import { colorOf } from "./colors.ts";
 import type {} from "./fixture-api.ts";
 import { openPopover } from "./popover.ts";
+import {
+  expectVariant,
+  chooseVariant,
+  selectedVariant as selected,
+  variantPicker,
+} from "./review-page.ts";
 
 type Box = NonNullable<Awaited<ReturnType<Locator["boundingBox"]>>>;
 
@@ -104,17 +110,6 @@ async function callCount(page: Page, count: number) {
   await expect.poll(() => page.evaluate(() => window.reviewFixture.calls.length)).toBe(count);
 }
 
-/** The links of the variants of the screenshot. */
-function variants(page: Page) {
-  return page.getByRole("toolbar", { name: "Variants", exact: true });
-}
-
-// The link of the selected variant. Its name has the variant and its state:
-// `Solid. Needs review`.
-function selected(page: Page) {
-  return variants(page).locator('a[aria-current="true"]');
-}
-
 // The status line of the bar: the live region of the page for each save
 // state, refusal, and notice. It is an alert for a failed save and a conflict,
 // and a status for each other text.
@@ -166,7 +161,7 @@ test.beforeEach(async ({ page }) => {
 
 test("a locally matched capture does not show the reference as a new image", async ({ page }) => {
   await page.goto("/src/review/__tests__/index.html?localComparison");
-  await page.getByRole("link", { name: /React/ }).click();
+  await chooseVariant(page, /^React\./);
   await expect(stage(page).getByText("No visible change", { exact: true })).toBeVisible();
   await expect(
     stage(page).getByText("CI did not upload this image", { exact: true }),
@@ -284,9 +279,7 @@ test("mixed items stay visible after their changed and added variants are approv
   await expect(addition).toHaveAccessibleName(/^new\/open\. 1 approved, 1 added, 1 unchanged/);
   await expect(progress(page)).toContainText("7 left");
   await addition.click();
-  await variants(page)
-    .getByRole("link", { name: /^Addition\./ })
-    .click();
+  await chooseVariant(page, /^Addition\./);
   await ready(page);
   await page.getByRole("button", { name: "Approve", exact: true }).click();
   await callCount(page, 2);
@@ -411,20 +404,20 @@ test("item and variant navigation stops at ends and remembers each item", async 
   await page.keyboard.press("ArrowDown");
   // A screenshot with one variant shows it as the selected one.
   await expect(page.getByRole("heading", { name: "Removed item", exact: true })).toBeVisible();
-  await expect(variants(page).getByRole("link")).toHaveCount(1);
+  await expect(selected(page)).toHaveAccessibleDescription("1 of 1");
   await expect(selected(page)).toHaveAccessibleName(/\. Removed$/);
 });
 
 test("shortcuts keep working after a click on a variant", async ({ page }) => {
-  await page.getByRole("link", { name: /Solid/ }).click();
+  await chooseVariant(page, /^Solid\./);
   await expect(selected(page)).toHaveAccessibleName(variantNamed("Solid"));
   await page.keyboard.press("ArrowRight");
   await expect(selected(page)).toHaveAccessibleName(variantNamed("Dark"));
   await expect(maskButton(page)).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("d");
   await expect(maskButton(page)).toHaveAttribute("aria-pressed", "false");
-  // The focus follows the selection to the link of the new variant.
-  await expect(page.getByRole("link", { name: /^Dark\./ })).toBeFocused();
+  // The button that opened the popup keeps the focus, and it names the new variant.
+  await expect(selected(page)).toBeFocused();
   await ready(page);
   await page.keyboard.press("a");
   await expect(page.getByText("Saved. 1 variant approved.")).toBeVisible();
@@ -440,7 +433,7 @@ test("shortcuts keep working after a click on a variant", async ({ page }) => {
 test("the next arrow key follows the selection after a click on a variant and a number key", async ({
   page,
 }) => {
-  await page.getByRole("link", { name: /Solid/ }).click();
+  await chooseVariant(page, /^Solid\./);
   await page.keyboard.press("5");
   await expect(selected(page)).toHaveAccessibleName(variantNamed("Firefox"));
   await page.keyboard.press("ArrowRight");
@@ -452,13 +445,11 @@ test("the selected variant is visible with seven variants, and a key does not mo
 }) => {
   await page.setViewportSize({ width: 1280, height: 300 });
   const current = selected(page);
-  await expect(variants(page).getByRole("link")).toHaveCount(7);
+  await expect(current).toHaveAccessibleDescription("1 of 7");
   await expect(current).toHaveAccessibleName(variantNamed("React"));
   await expect(current).toBeInViewport();
   // After a click on a variant, the right arrow moves one variant.
-  await variants(page)
-    .getByRole("link", { name: /^WebKit\./ })
-    .click();
+  await chooseVariant(page, /^WebKit\./);
   await page.keyboard.press("ArrowRight");
   await expect(current).toHaveAccessibleName(variantNamed("Wide"));
   await expect(current).toBeInViewport();
@@ -513,7 +504,7 @@ test("approve and reject queue while saving, and repeat keys do not submit twice
   await page.keyboard.press("a");
   await callCount(page, 1);
   await expect(selected(page)).toHaveAccessibleName(variantNamed("Solid"));
-  await expect(page.getByRole("link", { name: /React.*Approved/ })).toBeVisible();
+  await expectVariant(page, /React.*Approved/);
   await expect(progress(page)).toContainText("8 left");
   await ready(page);
   await expect(page.getByRole("button", { name: "Approve", exact: true })).toBeEnabled();
@@ -522,13 +513,13 @@ test("approve and reject queue while saving, and repeat keys do not submit twice
     .dispatchEvent("keydown", { key: "a", repeat: true });
   await page.keyboard.press("x");
   await expect(selected(page)).toHaveAccessibleName(variantNamed("Dark"));
-  await expect(page.getByRole("link", { name: /Solid.*Rejected/ })).toBeVisible();
+  await expectVariant(page, /Solid.*Rejected/);
   await expect(progress(page)).toContainText("7 left");
   await expect(page.getByRole("button", { name: /Undo/ })).toBeDisabled();
   await callCount(page, 1);
   await page.evaluate(() => window.reviewFixture.resolve());
   await callCount(page, 2);
-  await expect(page.getByRole("link", { name: /Solid.*Rejected/ })).toBeVisible();
+  await expectVariant(page, /Solid.*Rejected/);
   await page.evaluate(() => {
     window.reviewFixture.setBehavior("normal");
     window.reviewFixture.resolve();
@@ -539,8 +530,8 @@ test("approve and reject queue while saving, and repeat keys do not submit twice
   expect(calls[1]).toMatchObject({ verdict: "rejected" });
   await page.keyboard.press("Control+z");
   await expect(selected(page)).toHaveAccessibleName(variantNamed("Solid"));
-  await expect(page.getByRole("link", { name: /React.*Approved/ })).toBeVisible();
-  await expect(page.getByRole("link", { name: /Solid.*Needs review/ })).toBeVisible();
+  await expectVariant(page, /React.*Approved/);
+  await expectVariant(page, /Solid.*Needs review/);
 });
 
 test("queued whole-item decisions use revisions from earlier pending decisions", async ({
@@ -577,8 +568,8 @@ test("queued whole-item decisions use revisions from earlier pending decisions",
   });
   await page.keyboard.press("Control+z");
   await expect(selected(page)).toHaveAccessibleName(variantNamed("Solid"));
-  await expect(page.getByRole("link", { name: /React.*Approved/ })).toBeVisible();
-  await expect(page.getByRole("link", { name: /Solid.*Needs review/ })).toBeVisible();
+  await expectVariant(page, /React.*Approved/);
+  await expectVariant(page, /Solid.*Needs review/);
 });
 
 test("a later failed save preserves confirmed decisions and retries its exact command", async ({
@@ -598,8 +589,8 @@ test("a later failed save preserves confirmed decisions and retries its exact co
   });
   await expect(page.getByRole("alert")).toContainText("Could not confirm the queued decisions");
   await expect(selected(page)).toHaveAccessibleName(variantNamed("Solid"));
-  await expect(page.getByRole("link", { name: /React.*Approved/ })).toBeVisible();
-  await expect(page.getByRole("link", { name: /Solid.*Needs review/ })).toBeVisible();
+  await expectVariant(page, /React.*Approved/);
+  await expectVariant(page, /Solid.*Needs review/);
   await page.evaluate(() => window.reviewFixture.setBehavior("normal"));
   await page.getByRole("button", { name: "Retry same command" }).click();
   await expect(page.getByText("Saved. 1 variant rejected.")).toBeVisible();
@@ -674,12 +665,11 @@ for (const verdict of ["approved", "rejected"] as const) {
       });
       window.reviewFixture.update(model);
     }, verdict);
-    await expect(
-      page.getByRole("link", {
-        name: new RegExp(`React.*${verdict === "approved" ? "Approved" : "Rejected"}`),
-      }),
-    ).toBeVisible();
-    await expect(page.getByRole("link", { name: /Dark.*Rejected/ })).toBeVisible();
+    await expectVariant(
+      page,
+      new RegExp(`React.*${verdict === "approved" ? "Approved" : "Rejected"}`),
+    );
+    await expectVariant(page, /Dark.*Rejected/);
     await expect(selected(page)).toHaveAccessibleName(/Solid/);
     // Return older fixture state so the delayed transport yields an older receipt.
     await page.evaluate((model) => {
@@ -688,12 +678,11 @@ for (const verdict of ["approved", "rejected"] as const) {
       window.reviewFixture.resolve();
     }, original);
     await expect(page.getByText("Saved. 1 variant approved.")).toBeVisible();
-    await expect(page.getByRole("link", { name: /Dark.*Rejected/ })).toBeVisible();
-    await expect(
-      page.getByRole("link", {
-        name: new RegExp(`React.*${verdict === "approved" ? "Approved" : "Rejected"}`),
-      }),
-    ).toBeVisible();
+    await expectVariant(page, /Dark.*Rejected/);
+    await expectVariant(
+      page,
+      new RegExp(`React.*${verdict === "approved" ? "Approved" : "Rejected"}`),
+    );
     await expect(selected(page)).toHaveAccessibleName(/Solid/);
     expect(await page.evaluate(() => window.reviewFixture.calls[0])).toEqual(command);
   });
@@ -714,12 +703,12 @@ test("a failed decision keeps newer supplied evidence and retries its frozen com
     Object.assign(concurrent, { verdict: "rejected", source: "human", revision: 1 });
     window.reviewFixture.update(model);
   });
-  await expect(page.getByRole("link", { name: /Dark.*Rejected/ })).toBeVisible();
+  await expectVariant(page, /Dark.*Rejected/);
   await expect(page.getByRole("alert")).toContainText("Not saved.");
   await page.evaluate(() => window.reviewFixture.setBehavior("normal"));
   await page.getByRole("button", { name: "Retry same command" }).click();
   await expect(page.getByText("Saved. 1 variant approved.")).toBeVisible();
-  await expect(page.getByRole("link", { name: /Dark.*Rejected/ })).toBeVisible();
+  await expectVariant(page, /Dark.*Rejected/);
   const calls = await page.evaluate(() => window.reviewFixture.calls);
   expect(calls[1]).toEqual(calls[0]);
 });
@@ -736,7 +725,7 @@ test("a replacement comparison does not inherit a pending decision or its Undo",
     window.reviewFixture.update(model);
   });
   await expect(selected(page)).toHaveAccessibleName(/Solid.*Needs review/);
-  await expect(page.getByRole("link", { name: /React.*Needs review/ })).toBeVisible();
+  await expectVariant(page, /React.*Needs review/);
   await expect(page.getByRole("button", { name: /Undo/ })).toBeDisabled();
   await page.evaluate(async () => {
     window.reviewFixture.setBehavior("offline");
@@ -803,7 +792,7 @@ test("whole item freezes all changed IDs in one undoable command", async ({ page
   await expect(selected(page)).toHaveAccessibleName(variantNamed("Menu"));
   await page.keyboard.press("Control+z");
   await expect(selected(page)).toHaveAccessibleName(variantNamed("React"));
-  await expect(page.getByRole("link", { name: /Solid.*Needs review/ })).toBeVisible();
+  await expectVariant(page, /Solid.*Needs review/);
   await expect(page.getByRole("button", { name: /Undo/ })).toBeDisabled();
 });
 
@@ -921,7 +910,7 @@ test("the decision bar says Saving until the receipt is final, and still queued 
 test("a clean save applies its receipt with no new read of the model", async ({ page }) => {
   await page.keyboard.press("a");
   await expect(page.getByText("Saved. 1 variant approved.")).toBeVisible();
-  await expect(page.getByRole("link", { name: /React.*Approved/ })).toBeVisible();
+  await expectVariant(page, /React.*Approved/);
   expect(await page.evaluate(() => window.reviewFixture.pollReads())).toEqual({
     status: 0,
     model: 0,
@@ -929,13 +918,13 @@ test("a clean save applies its receipt with no new read of the model", async ({ 
 });
 
 test("a save from an old run revision makes the page read the model again", async ({ page }) => {
-  await expect(page.getByRole("link", { name: /Wide.*Needs review/ })).toBeVisible();
+  await expectVariant(page, /Wide.*Needs review/);
   await page.evaluate(() => window.reviewFixture.setBehavior("other-review"));
   await page.keyboard.press("a");
   await expect(page.getByText("Saved. 1 variant approved.")).toBeVisible();
   // The receipt does not name the variant that the other reviewer rejected.
-  await expect(page.getByRole("link", { name: /Wide.*Rejected/ })).toBeVisible();
-  await expect(page.getByRole("link", { name: /React.*Approved/ })).toBeVisible();
+  await expectVariant(page, /Wide.*Rejected/);
+  await expectVariant(page, /React.*Approved/);
   expect(await page.evaluate(() => window.reviewFixture.pollReads())).toEqual({
     status: 0,
     model: 1,
@@ -944,7 +933,7 @@ test("a save from an old run revision makes the page read the model again", asyn
   // what is on screen, so it waits for the images of the next variant.
   await ready(page);
   await page.keyboard.press("a");
-  await expect(page.getByRole("link", { name: /Solid.*Approved/ })).toBeVisible();
+  await expectVariant(page, /Solid.*Approved/);
   await expect(page.getByText("Saved. 1 variant approved.")).toBeVisible();
   expect((await page.evaluate(() => window.reviewFixture.pollReads())).model).toBe(1);
 });
@@ -955,8 +944,8 @@ test("a receipt that is older than the run makes the page read the model again",
   await page.evaluate(() => window.reviewFixture.setBehavior("later-review"));
   await page.keyboard.press("a");
   await expect(page.getByText("Saved. 1 variant approved.")).toBeVisible();
-  await expect(page.getByRole("link", { name: /Wide.*Rejected/ })).toBeVisible();
-  await expect(page.getByRole("link", { name: /React.*Approved/ })).toBeVisible();
+  await expectVariant(page, /Wide.*Rejected/);
+  await expectVariant(page, /React.*Approved/);
   expect((await page.evaluate(() => window.reviewFixture.pollReads())).model).toBe(1);
 });
 
@@ -1922,8 +1911,8 @@ test("conflict identifies reviewer and does not advance or save a partial item",
     "Conflict. Kenji Mori rejected this variant. Your approval was not saved.",
   );
   await expect(selected(page)).toHaveAccessibleName(variantNamed("React"));
-  await expect(page.getByRole("link", { name: /React.*Rejected/ })).toBeVisible();
-  await expect(page.getByRole("link", { name: /Solid.*Needs review/ })).toBeVisible();
+  await expectVariant(page, /React.*Rejected/);
+  await expectVariant(page, /Solid.*Needs review/);
   await expect(page.getByRole("button", { name: /Undo/ })).toBeDisabled();
   // The capture details have the same name.
   await expect(await openDetails(page)).toContainText("Rejected by Kenji Mori");
@@ -1936,7 +1925,7 @@ test("a conflict with a decision of the same person in another tab says so", asy
     "Conflict. You already approved this variant. Your rejection was not saved.",
   );
   await expect(selected(page)).toHaveAccessibleName(variantNamed("React"));
-  await expect(page.getByRole("link", { name: /React.*Approved/ })).toBeVisible();
+  await expectVariant(page, /React.*Approved/);
 });
 
 test("disconnect shows unsaved state and retries the same frozen command", async ({ page }) => {
@@ -2449,9 +2438,9 @@ test("a hidden tab reads no state, and the return shows the decision of another 
   });
   await page.clock.runFor(60_000);
   expect(await reads(page)).toEqual({ status: 0, model: 0 });
-  await expect(page.getByRole("link", { name: /React.*Rejected/ })).toHaveCount(0);
+  await expect(selected(page)).toHaveAccessibleName(/React.*Needs review/);
   await page.evaluate(() => window.reviewFixture.setVisibility("visible"));
-  await expect(page.getByRole("link", { name: /React.*Rejected/ })).toBeVisible();
+  await expectVariant(page, /React.*Rejected/);
   expect(await reads(page)).toEqual({ status: 1, model: 1 });
 });
 
@@ -2654,7 +2643,7 @@ for (const width of [1280, 1440]) {
   });
 }
 
-test("an arrow key to a screenshot with other variant keys keeps the links and adds no tooltip portal", async ({
+test("an arrow key to a screenshot with other variant keys keeps the picker and adds no tooltip portal", async ({
   page,
 }) => {
   await page.evaluate(() => {
@@ -2672,9 +2661,8 @@ test("an arrow key to a screenshot with other variant keys keeps the links and a
     window.reviewFixture.update(model);
   });
   await page.keyboard.press("ArrowDown");
-  const links = variants(page).getByRole("link");
-  await expect(links.first()).toHaveAccessibleName(/^Menu\./);
-  const link = await links.first().elementHandle();
+  await expect(selected(page)).toHaveAccessibleName(/^Menu\./);
+  const button = await selected(page).elementHandle();
   await page.evaluate(() => {
     window.addedTooltips = 0;
     new MutationObserver((records) => {
@@ -2690,12 +2678,12 @@ test("an arrow key to a screenshot with other variant keys keeps the links and a
     }).observe(document.body, { childList: true, subtree: true });
   });
   await page.keyboard.press("ArrowDown");
-  await expect(links.first()).toHaveAccessibleName(/^Other-0\./);
-  await expect(links).toHaveCount(2);
+  await expect(selected(page)).toHaveAccessibleName(/^Other-0\./);
+  await expect(selected(page)).toHaveAccessibleDescription("1 of 2");
   await ready(page);
-  // The same link shows the new variant, so a key does not build each link and
-  // its tooltip again.
-  expect(await link?.evaluate((element) => element.isConnected)).toBe(true);
+  // The same button shows the new variant, so a key does not build the picker
+  // and its tooltips again.
+  expect(await button?.evaluate((element) => element.isConnected)).toBe(true);
   expect(await page.evaluate(() => window.addedTooltips)).toBe(0);
 });
 
@@ -2987,7 +2975,7 @@ for (const forcedColors of ["none", "active"] as const) {
     const workspace = page.getByLabel("Review workspace", { exact: true });
     const approve = page.getByRole("button", { name: "Approve", exact: true });
     await expect(approve).toBeVisible();
-    const context = await variants(page).boundingBox();
+    const context = await variantPicker(page).boundingBox();
     const actions = await actionBar(page).boundingBox();
     const shell = await workspace.boundingBox();
     if (!context || !actions || !shell) throw new Error("Expected the review page on screen.");

@@ -3,7 +3,7 @@ import type { Page, Request, Route } from "@playwright/test";
 import { compactReviewModel } from "../compact-model.ts";
 import type { ReviewModel } from "../model.ts";
 import { fixtureModel } from "./fixture-model.ts";
-import { reviewBar, statusLine } from "./review-page.ts";
+import { expectVariant, reviewBar, statusLine } from "./review-page.ts";
 import { readAgain } from "./visibility.ts";
 
 interface PostedCommand {
@@ -237,7 +237,7 @@ test("a review session that ended is replaced, and the decision saves with no ac
   service.validSessions.clear();
   await approve(page);
   await expect(statusLine(page)).toContainText("Saved. 1 variant approved.");
-  await expect(page.getByRole("link", { name: /Solid.*Approved/ })).toBeVisible();
+  await expectVariant(page, /Solid.*Approved/);
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(retry(page)).toHaveCount(0);
   // Each start names the account of the page, so that the service can compare the accounts.
@@ -260,7 +260,7 @@ test("the Undo history of the review session that ended is cleared", async ({ pa
   await expect(undoButton(page)).toBeEnabled();
   service.validSessions.clear();
   await approve(page);
-  await expect(page.getByRole("link", { name: /Solid.*Approved/ })).toBeVisible();
+  await expectVariant(page, /Solid.*Approved/);
   // Only the decision of the new session can be undone.
   await undoButton(page).click();
   await expect(statusLine(page)).toContainText("Undo saved.");
@@ -321,8 +321,8 @@ test("a decision after an admitted one keeps its place in the chain with the new
   await expect.poll(() => service.posted.length).toBe(3);
   service.receipt = "saved";
   await expect(statusLine(page)).toContainText("Saved. 1 variant approved.");
-  await expect(page.getByRole("link", { name: /React.*Approved/ })).toBeVisible();
-  await expect(page.getByRole("link", { name: /Solid.*Approved/ })).toBeVisible();
+  await expectVariant(page, /React.*Approved/);
+  await expectVariant(page, /Solid.*Approved/);
   await expect(page.getByRole("alert")).toHaveCount(0);
   const [first, refused, resent] = service.posted;
   expect(first?.reviewSessionId).toBe("session-1");
@@ -337,9 +337,9 @@ test("the next decision uses the new review session with no second refusal", asy
   await expect(statusLine(page)).toContainText("Saved.");
   service.validSessions.clear();
   await approve(page);
-  await expect(page.getByRole("link", { name: /Solid.*Approved/ })).toBeVisible();
+  await expectVariant(page, /Solid.*Approved/);
   await approve(page);
-  await expect(page.getByRole("link", { name: /Dark.*Approved/ })).toBeVisible();
+  await expectVariant(page, /Dark.*Approved/);
   expect(service.posted.map((command) => command.reviewSessionId)).toEqual([
     "session-1",
     "session-1",
@@ -479,7 +479,7 @@ test("Refresh current state keeps the held decision until its read succeeds", as
   await expect(retry(page)).toHaveCount(0);
   // The decision was dropped, and it did not reach the service.
   expect(service.posted).toHaveLength(0);
-  await expect(page.getByRole("link", { name: /React.*Needs review/ })).toBeVisible();
+  await expectVariant(page, /React.*Needs review/);
 });
 
 for (const moment of ["admission", "receipt"] as const) {

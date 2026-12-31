@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import type { FixtureVariant } from "./kit-fixture.tsx";
-import { selectedVariant, variantLinks } from "./review-page.ts";
+import { openVariants, selectedVariant, variantLinks } from "./review-page.ts";
 
 const fixture = "/src/review/__tests__/kit-fixture.html";
 
@@ -16,11 +16,13 @@ test("a screenshot with other variant keys adds no tooltip portal to the page", 
   page,
 }) => {
   await page.goto(fixture);
+  await openVariants(page);
   const links = variantLinks(page);
   await expect(links).toHaveCount(3);
-  // A tooltip has a portal of its own, a direct child of the body, only while
-  // it shows.
-  const portals = page.locator("body > [id^='portal/']");
+  // A tooltip has a portal of its own only while it shows. The popup has one too.
+  const portals = page
+    .getByRole("tooltip")
+    .locator("xpath=ancestor::*[starts-with(@id, 'portal/')][1]");
   await expect(portals).toHaveCount(0);
   await links.first().hover();
   await expect(page.getByRole("tooltip")).toHaveText(/first-a/);
@@ -46,7 +48,7 @@ test("a screenshot with other variant keys adds no tooltip portal to the page", 
   await expect(page.getByRole("tooltip")).toHaveText(/second-a/);
   expect(await page.evaluate(() => window.addedTooltips)).toBe(0);
   await expect(portals).toHaveCount(1);
-  await expect(page.locator("body > [data-kept]")).toHaveCount(1);
+  await expect(page.locator("[data-kept]")).toHaveCount(1);
 });
 
 const viewFixture = `${fixture}?part=view`;
@@ -98,14 +100,16 @@ test("a variant links to its place, keeps the other search parameters, and selec
   page,
 }) => {
   await page.goto(fixture);
+  await openVariants(page);
   const second = page.getByRole("link", { name: "first-b. Needs review", exact: true });
   await expect(second).toHaveAttribute(
     "href",
     "/?comparison=comparison-1&item=screenshot&variant=first-b",
   );
   await second.click();
-  await expect(second).toHaveAttribute("aria-current", "true");
-  await expect(selectedVariant(page)).toHaveCount(1);
+  // The choice closes the popup.
+  await expect(second).toHaveCount(0);
+  await expect(selectedVariant(page)).toHaveAccessibleName("first-b. Needs review");
   // The page selects the variant, so the link starts no navigation.
   expect(await page.evaluate(() => window.kitRouter.state.location.search)).toEqual({
     comparison: "comparison-1",
@@ -116,63 +120,111 @@ async function setVariants(page: Page, variants: FixtureVariant[]) {
   await page.evaluate((variants) => window.kitFixture.setVariants(variants), variants);
 }
 
-/** The text of each row of the picker, and the names of its variants. */
-function getRows(page: Page) {
-  return page.getByRole("toolbar", { name: "Variants" }).evaluate((toolbar) =>
-    Array.from(toolbar.children, (row) => ({
-      text: row.textContent,
-      variants: Array.from(row.querySelectorAll("a"), (link) => link.getAttribute("aria-label")),
-    })),
+/** The labels of the open popup, and the names of its variants, in reading order. */
+async function getPopup(page: Page) {
+  const toolbar = page.getByRole("toolbar", { name: "Variants", exact: true });
+  const names = await variantLinks(page).evaluateAll((links) =>
+    links.map((link) => link.getAttribute("aria-label")),
   );
+  return { labels: (await toolbar.innerText()).split("\n").filter(Boolean), names };
 }
 
-test("the variants have a row for each browser, light before dark, and the arrow keys follow the screen", async ({
+test("a row of variants has a column for each browser, light before dark, and the arrow keys follow the screen", async ({
   page,
 }) => {
   await page.goto(fixture);
-  await expect(variantLinks(page)).toHaveCount(3);
   await setVariants(page, [
     { key: "Chromium · Light" },
     { key: "Chromium · Dark", axes: { colorScheme: "dark" } },
     { key: "Firefox · Light", axes: { browser: "firefox" } },
     { key: "WebKit · Light", axes: { browser: "webkit" }, unchanged: true },
   ]);
-  await expect(variantLinks(page)).toHaveCount(3);
-  // A row with no change shows only while its variant is the selected one.
-  const changed = [
-    {
-      text: "Chromium",
-      variants: ["Chromium, Light. Needs review", "Chromium, Dark. Needs review"],
-    },
-    { text: "Firefox", variants: ["Firefox, Light. Needs review"] },
-  ];
-  expect(await getRows(page)).toEqual(changed);
-  await selectedVariant(page).focus();
-  for (const name of [
+  await openVariants(page);
+  const names = [
+    "Chromium, Light. Needs review",
     "Chromium, Dark. Needs review",
     "Firefox, Light. Needs review",
     "WebKit, Light. Unchanged",
-  ]) {
-    await page.keyboard.press("ArrowRight");
+  ];
+  expect(await getPopup(page)).toEqual({ labels: ["Chromium", "Firefox", "WebKit"], names });
+  for (const [index, name] of names.entries()) {
+    if (index) await page.keyboard.press("ArrowRight");
     await expect(selectedVariant(page)).toHaveAccessibleName(name);
-    await expect(selectedVariant(page)).toBeFocused();
+    await expect(variantLinks(page).nth(index)).toBeFocused();
   }
-  expect(await getRows(page)).toEqual([
-    ...changed,
-    { text: "WebKit", variants: ["WebKit, Light. Unchanged"] },
+});
+
+test("variants with other axes are a table, and Up and Down stay in the column", async ({
+  page,
+}) => {
+  await page.goto(fixture);
+  // Each variant has the light scheme: only the style of the preview differs.
+  const cell = (browser: "chromium" | "firefox", viewport: string, style: string) => ({
+    key: `${browser} · ${viewport} · ${style}`,
+    axes: { browser, viewport, style },
+  });
+  await setVariants(page, [
+    cell("chromium", "desktop", "light"),
+    cell("chromium", "desktop", "dark"),
+    cell("firefox", "desktop", "light"),
+    cell("firefox", "desktop", "dark"),
+    // Chromium has no tablet, so the column has a gap.
+    cell("firefox", "tablet", "dark"),
+    cell("chromium", "mobile", "dark"),
+    cell("firefox", "mobile", "dark"),
   ]);
+  await openVariants(page);
+  const { labels } = await getPopup(page);
+  expect(labels).toEqual(["Chromium", "Firefox", "Desktop", "Tablet", "Mobile"]);
+  const links = variantLinks(page);
+  await expect(links).toHaveCount(7);
+  await page.keyboard.press("ArrowRight");
+  await expect(links.nth(1)).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(links.nth(5)).toBeFocused();
+  // The last row has nothing below it.
+  await page.keyboard.press("ArrowDown");
+  await expect(links.nth(5)).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(links.nth(1)).toBeFocused();
+  // A cell without the light variant gives its dark one.
+  await page.keyboard.press("ArrowLeft");
+  await expect(links.nth(0)).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(links.nth(5)).toBeFocused();
+  // The number keys work in the popup too.
+  await page.keyboard.press("4");
+  await expect(links.nth(3)).toBeFocused();
+  await expect(links.nth(3)).toHaveAttribute("aria-current", "true");
+});
+
+test("the steps beside the name select the variant before and after, and stop at the ends", async ({
+  page,
+}) => {
+  await page.goto(fixture);
+  const previous = page.getByRole("button", { name: "Previous variant", exact: true });
+  const next = page.getByRole("button", { name: "Next variant", exact: true });
+  const picker = selectedVariant(page);
+  await expect(picker).toHaveAccessibleDescription("1 of 3");
+  await expect(previous).toBeDisabled();
+  await next.click();
+  await expect(picker).toHaveAccessibleName("first-b. Needs review");
+  await expect(previous).toBeEnabled();
+  await next.click();
+  await expect(picker).toHaveAccessibleDescription("3 of 3");
+  await expect(next).toBeDisabled();
+  await previous.click();
+  await expect(picker).toHaveAccessibleName("first-b. Needs review");
 });
 
 test("variants that the axes cannot tell apart show their names", async ({ page }) => {
   await page.goto(fixture);
-  await expect(variantLinks(page)).toHaveCount(3);
+  await openVariants(page);
   // The three variants of the fixture have the same axes.
-  expect(await getRows(page)).toEqual([
-    {
-      text: "first-afirst-bfirst-c",
-      variants: ["first-a. Needs review", "first-b. Needs review", "first-c. Needs review"],
-    },
-  ]);
+  expect(await getPopup(page)).toEqual({
+    labels: ["first-a", "first-b", "first-c"],
+    names: ["first-a. Needs review", "first-b. Needs review", "first-c. Needs review"],
+  });
 });
 
 // Chrome 159 and some older versions drop the hue of a mix with an OKLCH chroma

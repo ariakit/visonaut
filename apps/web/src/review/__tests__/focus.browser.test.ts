@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import type {} from "./fixture-api.ts";
-import { screenshotList, selectedVariant, variantLinks } from "./review-page.ts";
+import { openVariants, screenshotList, selectedVariant, variantLinks } from "./review-page.ts";
 
 async function ready(page: Page) {
   await expect(page.locator('[data-evidence="ready"]')).toBeVisible();
@@ -53,8 +53,9 @@ test("each Tab stop up to the decision bar is a control", async ({ page }) => {
 });
 
 // #519: the 7 variants and the boxes of the changed regions were one Tab
-// stop each. Each group is one Tab stop now, and the arrow keys move inside.
-test("the variants and the region boxes are one Tab stop each", async ({ page }) => {
+// stop each. The variants are one button with a step to each side now, and the
+// boxes are one group. The arrow keys move inside the group.
+test("the number of variants and of region boxes adds no Tab stop", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.evaluate(() => {
     const model = window.reviewFixture.model();
@@ -75,7 +76,7 @@ test("the variants and the region boxes are one Tab stop each", async ({ page })
     const stop = await page.evaluate(() => {
       const active = document.activeElement;
       return {
-        variants: active?.closest('[aria-label="Variants"]') != null,
+        variants: active?.closest('[aria-label="Variant"]') != null,
         regions: active?.getAttribute("aria-label")?.startsWith("Changed region ") === true,
         bar: active?.closest('[aria-label="Review actions"]') != null,
       };
@@ -85,7 +86,7 @@ test("the variants and the region boxes are one Tab stop each", async ({ page })
     if (stop.regions) stops.regions += 1;
   }
   // Soft, so a failure names both counts.
-  expect.soft(stops.variants).toBe(1);
+  expect.soft(stops.variants).toBe(3);
   expect.soft(stops.regions).toBe(1);
   // The arrow keys move between the boxes, and do not change the variant.
   await boxes.first().focus();
@@ -116,7 +117,8 @@ test("the variants and the region boxes are one Tab stop each", async ({ page })
   await expect(selectedVariant(page)).toHaveAccessibleName(/^React\./);
   await expect(page.getByRole("heading", { name: /Success dialog$/ }).first()).toBeVisible();
   // The arrow keys on a variant select another one, and the focus follows.
-  await variantLinks(page).nth(0).focus();
+  await openVariants(page);
+  await expect(variantLinks(page).nth(0)).toBeFocused();
   await page.keyboard.press("ArrowRight");
   await expect(selectedVariant(page)).toHaveAccessibleName(/^Solid\./);
   await expect(variantLinks(page).nth(1)).toBeFocused();
@@ -133,9 +135,14 @@ test("the variants and the region boxes are one Tab stop each", async ({ page })
 });
 
 test("Home and End on a variant select the first and the last variant", async ({ page }) => {
+  await openVariants(page);
   await variantLinks(page).nth(2).click();
   await expect(selectedVariant(page)).toHaveAccessibleName(/^Dark\./);
-  await variantLinks(page).nth(2).focus();
+  // The popup closes, and its button takes the focus.
+  await expect(variantLinks(page)).toHaveCount(0);
+  await expect(selectedVariant(page)).toBeFocused();
+  await openVariants(page);
+  await expect(variantLinks(page).nth(2)).toBeFocused();
   await page.keyboard.press("End");
   await expect(selectedVariant(page)).toHaveAccessibleName(/^Wide\./);
   await expect(variantLinks(page).nth(6)).toBeFocused();
@@ -144,15 +151,17 @@ test("Home and End on a variant select the first and the last variant", async ({
   await expect(variantLinks(page).nth(0)).toBeFocused();
   // The memory of Up and Down holds the variant of Home and End.
   await page.keyboard.press("End");
+  await page.keyboard.press("Escape");
+  await expect(variantLinks(page)).toHaveCount(0);
   await page.getByLabel("Review workspace", { exact: true }).focus();
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowUp");
   await expect(selectedVariant(page)).toHaveAccessibleName(/^Wide\./);
 });
 
-// The toolbar of a screenshot with many variants has its own scroll, so the
+// The popup of a screenshot with many variants has its own scroll, so the
 // stage keeps its room.
-test("Home and End reach the ends of many variants, and only the toolbar scrolls", async ({
+test("Home and End reach the ends of many variants, and only the popup scrolls", async ({
   page,
 }) => {
   await page.evaluate(() => {
@@ -168,45 +177,37 @@ test("Home and End reach the ends of many variants, and only the toolbar scrolls
     }));
     window.reviewFixture.update(model);
   });
-  const toolbar = page.getByRole("toolbar", { name: "Variants", exact: true });
-  const variants = variantLinks(page);
-  await expect(variants).toHaveCount(24);
-  const [box, stage] = await Promise.all([
-    toolbar.boundingBox(),
-    page.getByRole("region", { name: "Selected variant", exact: true }).boundingBox(),
-  ]);
-  expect(box?.height).toBeLessThanOrEqual(112);
-  expect(stage?.height).toBeGreaterThan(400);
+  // The names do not fit into a short window.
+  await page.setViewportSize({ width: 1280, height: 500 });
   // The name on screen ends early, and the accessible name is complete.
-  const first = variants.first();
-  await expect(first).toHaveAccessibleName(
+  const picker = selectedVariant(page);
+  await expect(picker).toHaveAccessibleName(
     "dialog-with-a-long-descriptive-variant-name-0. Needs review",
   );
-  expect((await first.boundingBox())?.width).toBeLessThan(230);
-  const scrollTop = () => toolbar.evaluate((element) => element.scrollTop);
+  await expect(picker).toHaveAccessibleDescription("1 of 24");
+  // The picker is one line high for any number of variants.
+  const box = await picker.boundingBox();
+  expect(box?.height).toBeLessThan(48);
   // The label of the fixture is above the page, so the page can scroll.
   await page.getByLabel("Review workspace", { exact: true }).focus();
+  await openVariants(page);
   const pageScroll = await page.evaluate(() => window.scrollY);
-  await first.focus();
+  const variants = variantLinks(page);
+  await expect(variants).toHaveCount(24);
+  await expect(variants.nth(0)).toBeFocused();
+  // Some of the names are below the window until the popup scrolls.
+  await expect(variants.nth(23)).not.toBeInViewport();
   await page.keyboard.press("End");
   await expect(variants.nth(23)).toBeFocused();
   await expect(variants.nth(23)).toHaveAttribute("aria-current", "true");
   await expect(variants.nth(23)).toBeInViewport({ ratio: 1 });
-  expect(await scrollTop()).toBeGreaterThan(0);
+  // A longer name and a position with more digits do not move it.
+  await expect(picker).toHaveAccessibleDescription("24 of 24");
+  const { x, width } = (await picker.boundingBox()) ?? {};
+  expect({ x, width }).toEqual({ x: box?.x, width: box?.width });
   await page.keyboard.press("Home");
   await expect(variants.nth(0)).toBeFocused();
   await expect(variants.nth(0)).toBeInViewport({ ratio: 1 });
-  expect(await scrollTop()).toBe(0);
-  // The keys of the page scroll it too, with the focus outside the toolbar.
-  await page.getByLabel("Review workspace", { exact: true }).focus();
-  await page.keyboard.press("ArrowDown");
-  await page.keyboard.press("ArrowUp");
-  await expect(variants).toHaveCount(24);
-  for (let index = 1; index < 24; index += 1) {
-    await page.keyboard.press("ArrowRight");
-    await expect(variants.nth(index)).toHaveAttribute("aria-current", "true");
-  }
-  await expect(variants.nth(23)).toBeInViewport({ ratio: 1 });
   expect(await page.evaluate(() => window.scrollY)).toBe(pageScroll);
 });
 

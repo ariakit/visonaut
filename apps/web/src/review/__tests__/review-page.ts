@@ -1,3 +1,4 @@
+import { expect } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
 import { openPopover } from "./popover.ts";
 
@@ -11,16 +12,39 @@ export function statusLine(page: Page) {
   return reviewBar(page).locator("p[aria-live]");
 }
 
-/** The links to the variants of the screenshot on the stage. */
+/** The control that selects a variant: the button of the popup between two steps. */
+export function variantPicker(page: Page) {
+  return page.getByRole("group", { name: "Variant", exact: true });
+}
+
+/** The button with the variant on the stage: `Solid. Needs review`. It opens the popup. */
+export function selectedVariant(page: Page) {
+  return variantPicker(page).locator('[aria-haspopup="dialog"]');
+}
+
+/** The links to the variants of the screenshot on the stage, in the open popup. */
 export function variantLinks(page: Page) {
   return page.getByRole("toolbar", { name: "Variants", exact: true }).getByRole("link");
 }
 
-/** The link of the variant on the stage: `Solid. Needs review`. */
-export function selectedVariant(page: Page) {
-  return page
-    .getByRole("toolbar", { name: "Variants", exact: true })
-    .locator('a[aria-current="true"]');
+/** Opens the popup with the links to the variants. */
+export async function openVariants(page: Page) {
+  await openPopover(selectedVariant(page));
+}
+
+/** Selects a variant in the popup, which then closes. */
+export async function chooseVariant(page: Page, name: RegExp) {
+  await openVariants(page);
+  await variantLinks(page).and(page.getByRole("link", { name })).click();
+  await expect(variantLinks(page)).toHaveCount(0);
+}
+
+/** Opens the popup, checks that it has a variant with this name, and closes it. */
+export async function expectVariant(page: Page, name: RegExp) {
+  await openVariants(page);
+  await expect(variantLinks(page).and(page.getByRole("link", { name }))).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(variantLinks(page)).toHaveCount(0);
 }
 
 /** The list of the screenshots. A narrow page has it only while it is open. */
