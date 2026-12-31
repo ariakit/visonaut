@@ -649,55 +649,59 @@ function ReviewSession({
                         narrowListOpen && "max-lg:hidden",
                       )}
                     >
-                      <Frame
-                        $p={2}
-                        className={cx(
-                          panelHeader,
-                          "flex flex-none flex-wrap items-center gap-x-4 gap-y-2 border-b border-(--ak-edge)",
-                        )}
-                      >
-                        <div className="max-lg:hidden">
-                          <IconButton
-                            label={listOpen ? "Hide the list" : "Show the list"}
-                            shortcut={["["]}
-                            icon={<PanelLeft />}
-                            aria-expanded={listOpen}
-                            aria-keyshortcuts={shortcuts ? "[" : undefined}
-                            onClick={() => setListOpen(!listOpen)}
-                          />
-                        </div>
-                        <div className="lg:hidden">
-                          <IconButton
-                            label="Show the list"
-                            icon={<PanelLeft />}
-                            aria-expanded={false}
-                            onClick={() => setNarrowListOpen(true)}
-                          />
-                        </div>
-                        {sessionItem && (
-                          <div className="min-w-32 flex-1 ps-1">
-                            <Heading $level={5} className="truncate">
-                              {sessionItem.label}
-                            </Heading>
-                            <Text $ink={60} render={<p />} className="truncate">
-                              {itemContext}
-                              {variant && ` · ${getChangeWords(variant)}`}
-                            </Text>
+                      <div className="@container/header flex-none">
+                        <Frame
+                          $p={2}
+                          className={cx(
+                            panelHeader,
+                            "flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-(--ak-edge)",
+                          )}
+                        >
+                          <div className="max-lg:hidden">
+                            <IconButton
+                              label={listOpen ? "Hide the list" : "Show the list"}
+                              shortcut={["["]}
+                              icon={<PanelLeft />}
+                              aria-expanded={listOpen}
+                              aria-keyshortcuts={shortcuts ? "[" : undefined}
+                              onClick={() => setListOpen(!listOpen)}
+                            />
                           </div>
-                        )}
-                        {sessionItem && sessionVariant && (
-                          <VariantPicker
-                            item={sessionItem}
-                            variant={sessionVariant}
-                            onSelect={selectVariant}
-                            className="min-w-0 max-lg:order-1 max-lg:basis-full"
-                          />
-                        )}
-                        <div className="flex items-center">
-                          {stepper}
-                          {variant && <CaptureDetails model={model} variant={variant} />}
-                        </div>
-                      </Frame>
+                          <div className="lg:hidden">
+                            <IconButton
+                              label="Show the list"
+                              icon={<PanelLeft />}
+                              aria-expanded={false}
+                              onClick={() => setNarrowListOpen(true)}
+                            />
+                          </div>
+                          {sessionItem && (
+                            <div className="min-w-32 flex-1 ps-1">
+                              <Heading $level={5} className="truncate">
+                                {sessionItem.label}
+                              </Heading>
+                              <Text $ink={60} render={<p />} className="truncate">
+                                {itemContext}
+                                {variant && ` · ${getChangeWords(variant)}`}
+                              </Text>
+                            </div>
+                          )}
+                          {sessionItem && sessionVariant && (
+                            <VariantPicker
+                              item={sessionItem}
+                              variant={sessionVariant}
+                              onSelect={selectVariant}
+                              // A narrow header has a row for the picker, so the steps
+                              // stay beside the title.
+                              className="min-w-0 @max-[52rem]/header:order-1 @max-[52rem]/header:basis-full"
+                            />
+                          )}
+                          <div className="flex items-center">
+                            {stepper}
+                            {variant && <CaptureDetails model={model} variant={variant} />}
+                          </div>
+                        </Frame>
+                      </div>
                       <Frame $p={3} className="grid flex-none gap-2 empty:hidden">
                         {notices}
                       </Frame>

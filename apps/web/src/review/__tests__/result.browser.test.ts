@@ -1,7 +1,13 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import type {} from "./fixture-api.ts";
-import { reviewBar, screenshotList, selectedVariant, statusLine } from "./review-page.ts";
+import {
+  expectVariant,
+  reviewBar,
+  screenshotList,
+  selectedVariant,
+  statusLine,
+} from "./review-page.ts";
 
 // The result page (#275, step 5, D-WORK-05): a run with nothing to review
 // opens on it, and it takes the place of the stage after the last decision.
@@ -96,7 +102,7 @@ test("after the last decision, the result shows with Undo, and Undo brings the s
 }) => {
   await open(page);
   await leaveOneChange(page);
-  await expect(page.getByRole("link", { name: /^Solid\. Approved/ })).toBeVisible();
+  await expectVariant(page, /^Solid\. Approved/);
   await page.keyboard.press("a");
   const resultPage = result(page, "All approved");
   await expect(resultPage).toContainText("11 changes in 4 screenshots.");
@@ -123,7 +129,7 @@ test("after the last decision, the result shows with Undo, and Undo brings the s
 test("a step to a screenshot leaves the result, and Control+Z still undoes", async ({ page }) => {
   await open(page);
   await leaveOneChange(page);
-  await expect(page.getByRole("link", { name: /^Solid\. Approved/ })).toBeVisible();
+  await expectVariant(page, /^Solid\. Approved/);
   await page.keyboard.press("x");
   const resultPage = result(page, "1 rejected");
   await expect(resultPage).toContainText(
@@ -245,7 +251,7 @@ test("the result marks no row and names no screenshot, and the run progress show
   // A run with a change to review has no result to show.
   await expect(header.getByRole("button", { name: /^Show the result/ })).toHaveCount(0);
   await leaveOneChange(page);
-  await expect(page.getByRole("link", { name: /^Solid\. Approved/ })).toBeVisible();
+  await expectVariant(page, /^Solid\. Approved/);
   await page.keyboard.press("a");
   const resultPage = result(page, "All approved");
   await expect(resultPage).toBeVisible();
@@ -289,7 +295,7 @@ test("the result shows the rejected change and links to the pull request", async
   });
   // The new model also renames the run, so the key waits for it.
   await expect(page.getByRole("button", { name: "Run #7751 Dialog focus styles" })).toBeVisible();
-  await expect(page.getByRole("link", { name: /^Solid\. Approved/ })).toBeVisible();
+  await expectVariant(page, /^Solid\. Approved/);
   await page.keyboard.press("x");
   const resultPage = result(page, "1 rejected");
   await expect(resultPage).toBeVisible();

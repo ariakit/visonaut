@@ -1,6 +1,6 @@
 // The axes of a variant, and the one order of the variants of a screenshot.
 
-import { getVariantMatrix } from "../components/kit/session.ts";
+import { getVariantTable } from "../components/kit/session.ts";
 import type { VariantAxes } from "../components/kit/session.ts";
 import type { ReviewVariant } from "./model.ts";
 
@@ -39,14 +39,15 @@ export function getVariantAxes(variant: Pick<ReviewVariant, "key" | "labelParts"
 }
 
 /**
- * The variants in the order of the page: the light and the dark variant of a
- * browser, then the next browser. The service sorts them by name, with dark
- * before light. The keys, the marks, and the next variant after a decision all
- * follow this array, so they agree with the order on screen.
+ * The variants in the order of the page: the rows of the table, and in each row
+ * the light and the dark variant of a browser, then the next browser. The
+ * service sorts them by name, with dark before light. The keys, the marks, and
+ * the next variant after a decision all follow this array, so they agree with
+ * the order on screen.
  */
 export function orderVariants(variants: ReviewVariant[]): ReviewVariant[] {
   const entries = variants.map((variant) => ({ variant, axes: getVariantAxes(variant) }));
-  const rows = getVariantMatrix(entries);
-  if (!rows) return variants;
-  return rows.flatMap((row) => row.variants.map(({ variant }) => variant));
+  const table = getVariantTable(entries);
+  if (!table) return variants;
+  return table.rows.flatMap((row) => row.cells.flat().map(({ variant }) => variant));
 }

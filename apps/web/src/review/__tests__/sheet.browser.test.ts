@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
 import { colorOf } from "./colors.ts";
 import type {} from "./fixture-api.ts";
-import { reviewBar, screenshotList } from "./review-page.ts";
+import { reviewBar, screenshotList, variantPicker } from "./review-page.ts";
 
 // The layout of the review page: the list at the start side, and beside it one
 // column with the name of the screenshot and its variants, the notices, the
@@ -22,10 +22,6 @@ function stage(page: Page) {
 
 function workspace(page: Page) {
   return page.getByLabel("Review workspace", { exact: true });
-}
-
-function variants(page: Page) {
-  return page.getByRole("toolbar", { name: "Variants", exact: true });
 }
 
 /** The edges of an element, in whole pixels. */
@@ -49,7 +45,7 @@ test("the variants, the stage, and the bar are one column beside the list, and t
   const pageBox = await box(workspace(page));
   const headerBox = await box(page.getByRole("banner"));
   const listBox = await box(screenshotList(page));
-  const variantsBox = await box(variants(page));
+  const variantsBox = await box(variantPicker(page));
   const stageBox = await box(stage(page));
   const barBox = await box(reviewBar(page));
   // The workspace has the height of the window. The fixture has a label
@@ -64,6 +60,38 @@ test("the variants, the stage, and the bar are one column beside the list, and t
   expect(variantsBox.bottom).toBeLessThanOrEqual(stageBox.top);
   expect(stageBox.bottom).toBeLessThanOrEqual(barBox.top);
   expect(barBox.bottom).toBe(pageBox.bottom);
+});
+
+test("the picker is in the title row when it fits, and else in a row below the title and the steps", async ({
+  page,
+}) => {
+  const getRows = async () => {
+    const title = await box(page.getByRole("heading", { name: "Success dialog", exact: true }));
+    const picker = await box(variantPicker(page));
+    const step = await box(page.getByRole("button", { name: "Next screenshot", exact: true }));
+    return { title, picker, step };
+  };
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page);
+  const wide = await getRows();
+  expect(wide.picker.top).toBeLessThan(wide.title.bottom);
+  expect(wide.picker.right).toBeLessThanOrEqual(wide.step.left);
+  // The list takes a part of this window, so the header is narrow.
+  await page.setViewportSize({ width: 1100, height: 900 });
+  await expect
+    .poll(async () => {
+      const { title, picker } = await getRows();
+      return picker.top >= title.bottom;
+    })
+    .toBe(true);
+  const narrow = await getRows();
+  expect(narrow.step.top).toBeLessThan(narrow.title.bottom);
+  expect(narrow.picker.top).toBeGreaterThanOrEqual(narrow.step.bottom);
+  // Without the list, the same window has room for one row.
+  await page.keyboard.press("[");
+  await expect(screenshotList(page)).toBeHidden();
+  const closed = await getRows();
+  expect(closed.picker.top).toBeLessThan(closed.title.bottom);
 });
 
 // The maintainer asked for one bar: the controls sit in the bottom row of the
@@ -106,7 +134,7 @@ test("a phone has the pictures of the screenshots under the stage, and the page 
   await open(page);
   await expect(screenshotList(page)).toBeHidden();
   const pageBox = await box(workspace(page));
-  const variantsBox = await box(variants(page));
+  const variantsBox = await box(variantPicker(page));
   const stageBox = await box(stage(page));
   const barBox = await box(reviewBar(page));
   expect(Math.round(pageBox.height)).toBe(844);
@@ -142,7 +170,7 @@ test("the notice of a closed run is between the variants and the stage", async (
   );
   const noticeBox = await box(notice);
   const stageBox = await box(stage(page));
-  expect(noticeBox.top).toBeGreaterThanOrEqual((await box(variants(page))).bottom);
+  expect(noticeBox.top).toBeGreaterThanOrEqual((await box(variantPicker(page))).bottom);
   expect(noticeBox.bottom).toBeLessThanOrEqual(stageBox.top);
   expect(noticeBox.left).toBeGreaterThan((await box(screenshotList(page))).right);
   expect(stageBox.bottom).toBeLessThanOrEqual((await box(reviewBar(page))).top);

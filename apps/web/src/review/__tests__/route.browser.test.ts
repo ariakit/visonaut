@@ -5,12 +5,15 @@ import { previewReviewModel, previewRunId } from "../preview-fixtures.ts";
 import { fixtureModel } from "./fixture-model.ts";
 import { openPopover } from "./popover.ts";
 import {
+  expectVariant,
   chooseDecision,
   listRow,
   screenshotList,
   selectedVariant,
   statusLine,
   variantLinks,
+  openVariants,
+  chooseVariant,
 } from "./review-page.ts";
 import { readAgain } from "./visibility.ts";
 
@@ -322,8 +325,8 @@ test("a decision that lost the race with another write says so and shows the cur
     "Conflict. Another change was saved at the same time. Check the current state and decide again.",
   );
   // The decision is not saved, and the page has the state of the answer.
-  await expect(page.getByRole("link", { name: /React.*Needs review/ })).toBeVisible();
-  await expect(page.getByRole("link", { name: /Dark.*Rejected/ })).toBeVisible();
+  await expectVariant(page, /React.*Needs review/);
+  await expectVariant(page, /Dark.*Rejected/);
   // A conflict has no retry of the same command: the reviewer decides again.
   await expect(page.getByRole("button", { name: "Retry same command" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Approve", exact: true })).toBeEnabled();
@@ -405,7 +408,7 @@ for (const conflict of [
     await page.keyboard.press(conflict.key);
     await expect(page.getByRole("alert")).toContainText(conflict.text);
     // The decision is not saved, and the page has the state of the answer.
-    await expect(page.getByRole("link", { name: conflict.state })).toBeVisible();
+    await expectVariant(page, conflict.state);
     await openPopover(page.getByRole("button", { name: "Capture details", exact: true }));
     const details = page.getByRole("dialog", { name: "Capture details", exact: true });
     const decision = details.locator("dl > div").filter({
@@ -709,7 +712,6 @@ test("item and variant links open a direct selection without reloading the run",
     return route.fulfill({ json: compactReviewModel(model) });
   });
   await page.goto(url);
-  const variants = page.getByRole("toolbar", { name: "Variants" });
   await expect(selectedVariant(page)).toHaveAccessibleName(/Menu-dark/);
   await expect(page.getByRole("heading", { name: "Open menu" })).toBeVisible();
   // A row links to its screenshot. The page opens the variant of a row click.
@@ -717,11 +719,12 @@ test("item and variant links open a direct selection without reloading the run",
   await listRow(page, "dialog/open").click();
   await listRow(page, "menu/open").click();
   await expect(selectedVariant(page)).toHaveAccessibleName(/Menu-dark/);
-  await variants.getByRole("link", { name: /^Menu\./ }).click();
+  await chooseVariant(page, /^Menu\./);
   await expect(selectedVariant(page)).toHaveAccessibleName(/^Menu\./);
-  await variants.getByRole("link", { name: /^Menu\./ }).focus();
+  await openVariants(page);
   await page.keyboard.press("ArrowRight");
   await expect(selectedVariant(page)).toHaveAccessibleName(/Menu-dark/);
+  await page.keyboard.press("Escape");
   await listRow(page, "dialog/open").click();
   await expect(page.getByRole("heading", { name: "Success dialog" })).toBeVisible();
   await expect(selectedVariant(page)).toHaveAccessibleName(/React/);
@@ -745,8 +748,7 @@ test("item links return to the first variant needing review after selecting an u
   await page.goto(
     `/src/review/__tests__/route-fixture.html?entry=${encodeURIComponent(selectedEntry)}`,
   );
-  const variants = page.getByRole("toolbar", { name: "Variants" });
-  await variants.getByRole("link", { name: /^Menu\./ }).click();
+  await chooseVariant(page, /^Menu\./);
   await expect(selectedVariant(page)).toHaveAccessibleName(/^Menu\./);
   await listRow(page, "dialog/open").click();
   await listRow(page, "menu/open").click();
@@ -909,8 +911,8 @@ test("variant links preserve native new-tab activation and keyboard routes", asy
     route.fulfill({ json: compactReviewModel(fixtureModel()) }),
   );
   await page.goto("/src/review/__tests__/route-fixture.html?entry=%2Fruns%2Frun-42");
-  const variants = page.getByRole("toolbar", { name: "Variants" });
-  const solid = variants.getByRole("link", { name: /Solid/ });
+  await openVariants(page);
+  const solid = variantLinks(page).nth(1);
   await expect(solid).toHaveAttribute("href", /item=dialog%2Fopen.*variant=Solid/);
   const popup = page.context().waitForEvent("page");
   await solid.click({ button: "middle" });
@@ -921,10 +923,12 @@ test("variant links preserve native new-tab activation and keyboard routes", asy
   await solid.click({ modifiers: [process.platform === "darwin" ? "Meta" : "Control"] });
   await (await modifiedTab).close();
   await expect(selectedVariant(page)).toHaveAccessibleName(/React/);
-  await variants.getByRole("link", { name: /React/ }).focus();
+  await variantLinks(page).first().focus();
   await page.keyboard.press("ArrowRight");
   await expect(solid).toBeFocused();
   await expect(solid).toHaveAttribute("aria-current", "true");
+  await page.keyboard.press("Escape");
+  await expect(solid).toHaveCount(0);
   await page.getByLabel("Review workspace", { exact: true }).focus();
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowUp");
@@ -1171,8 +1175,8 @@ test("a conflict keeps later decisions chained and preserves newer confirmed evi
   expect.soft(posted[2]?.previousCommandId).toBe(posted[1]?.commandId);
   releaseFirst = true;
   await expect(page.getByRole("alert")).toContainText("Later queued decisions were not saved");
-  await expect(page.getByRole("link", { name: /React.*Approved/ })).toBeVisible();
-  await expect.soft(page.getByRole("link", { name: /Dark.*Rejected/ })).toBeVisible();
+  await expectVariant(page, /React.*Approved/);
+  await expectVariant(page, /Dark.*Rejected/);
   await approve.click();
   await expect.poll(() => posted.length).toBe(4);
   expect(posted[3]).not.toHaveProperty("previousCommandId");
@@ -1253,9 +1257,9 @@ test("a newer run revision in an earlier receipt makes the page read the model a
   const readsBefore = modelReads;
   release = true;
   await expect(page.getByText("Saved. 1 variant approved.")).toBeVisible();
-  await expect(page.getByRole("link", { name: /Dark.*Rejected/ })).toBeVisible();
-  await expect(page.getByRole("link", { name: /React.*Approved/ })).toBeVisible();
-  await expect(page.getByRole("link", { name: /Solid.*Approved/ })).toBeVisible();
+  await expectVariant(page, /Dark.*Rejected/);
+  await expectVariant(page, /React.*Approved/);
+  await expectVariant(page, /Solid.*Approved/);
   expect(modelReads - readsBefore).toBe(1);
 });
 
@@ -1422,12 +1426,13 @@ test("the variant control names the browser before unchanged variants load", asy
     route.fulfill({ json: compactReviewModel(model) }),
   );
   await page.goto(runUrl("/runs/run-42?item=menu%2Fopen"));
-  // One row for the browser, with its light and its dark variant.
+  await expect(selectedVariant(page)).toHaveAccessibleName("WebKit, Light. Needs review");
+  // One column for the browser, with its light and its dark variant.
+  await openVariants(page);
   const toolbar = page.getByRole("toolbar", { name: "Variants", exact: true });
   await expect(toolbar.getByText("WebKit", { exact: true })).toHaveCount(1);
   await expect(toolbar.getByText("WebKit", { exact: true })).toBeVisible();
   await expect(variantLinks(page)).toHaveCount(2);
-  await expect(selectedVariant(page)).toHaveAccessibleName("WebKit, Light. Needs review");
   await expect(variantLinks(page).nth(1)).toHaveAccessibleName("WebKit, Dark. Needs review");
 });
 
@@ -1460,10 +1465,13 @@ test("the arrow keys and the number keys follow the variants on screen", async (
     "Firefox, Light. Needs review",
     "Firefox, Dark. Needs review",
   ];
+  await openVariants(page);
   await expect(variantLinks(page)).toHaveCount(4);
   for (const [index, name] of names.entries()) {
     await expect(variantLinks(page).nth(index)).toHaveAccessibleName(name);
   }
+  await page.keyboard.press("Escape");
+  await expect(variantLinks(page)).toHaveCount(0);
   // The screenshot opens on its first variant, and Right goes one to the right.
   for (const [index, name] of names.entries()) {
     if (index) await page.keyboard.press("ArrowRight");
@@ -1506,8 +1514,8 @@ test("the changed screenshots show first, and the status Unchanged loads each pa
   // The unchanged variant of an item of the first response is in its variants.
   await chooseStatus(page, "Changes");
   await listRow(page, "menu/open").click();
-  const variants = page.getByRole("toolbar", { name: "Variants" });
-  await expect(variants.getByRole("link", { name: /Menu-wide/ })).toBeVisible();
+  await openVariants(page);
+  await expect(variantLinks(page).last()).toHaveAccessibleName(/Menu-wide/);
   await expect(
     page.getByRole("banner").getByRole("status").getByText("2 left", { exact: true }),
   ).toBeVisible();
@@ -1520,7 +1528,7 @@ test("a direct link to an unchanged variant loads its page and opens the variant
   await page.goto(runUrl("/runs/run-42?item=zeta%2Funchanged&variant=Light"));
   await expect(page.getByRole("heading", { name: "Zeta" })).toBeVisible();
   // The screenshot has one variant.
-  await expect(variantLinks(page)).toHaveCount(1);
+  await expect(selectedVariant(page)).toHaveAccessibleDescription("1 of 1");
   await expect(selectedVariant(page)).toHaveAccessibleName(/Unchanged$/);
   expect(await routeSearch(page)).toMatchObject({ item: "zeta/unchanged", variant: "Light" });
   // The list shows the unchanged screenshots with the family of the link
@@ -1863,14 +1871,14 @@ test("Up and Down open the variant that the reviewer selected last, and a row cl
   await page.goto("/src/review/__tests__/route-fixture.html?entry=%2Fruns%2Frun-42");
   // The first screenshot has seven variants, and each one needs review.
   const variant = selectedVariant(page);
-  await expect(variantLinks(page)).toHaveCount(7);
+  await expect(variant).toHaveAccessibleDescription("1 of 7");
   await expect(variant).toHaveAccessibleName("React. Needs review");
   await page.getByLabel("Review workspace", { exact: true }).focus();
   await page.keyboard.press("3");
   await expect(variant).toHaveAccessibleName("Dark. Needs review");
   await page.keyboard.press("ArrowDown");
   await expect(page.getByRole("heading", { name: "Open menu", exact: true })).toBeVisible();
-  await expect(variantLinks(page)).toHaveCount(2);
+  await expect(variant).toHaveAccessibleDescription("1 of 2");
   await expect(variant).toHaveAccessibleName("Menu. Needs review");
   await page.keyboard.press("ArrowUp");
   await expect(variant).toHaveAccessibleName("Dark. Needs review");

@@ -106,11 +106,11 @@ window.scaleFixture = {
       throw new Error("Review workspace is missing.");
     }
     workspace.focus();
-    // The link of the selected variant has its name, for example
+    // The button of the variant picker has the name of the selected one, such as
     // `Chromium, Light. Needs review`.
     const selectedVariant = () =>
       document
-        .querySelector('[role="toolbar"][aria-label="Variants"] [aria-current="true"]')
+        .querySelector('[role="group"][aria-label="Variant"] [aria-haspopup="dialog"]')
         ?.getAttribute("aria-label");
     const previous = selectedVariant();
     if (!previous) throw new Error("A selected variant is required before navigation.");

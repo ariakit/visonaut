@@ -6,7 +6,13 @@ import { colorOf } from "./colors.ts";
 import type {} from "./fixture-api.ts";
 import { fixtureModel } from "./fixture-model.ts";
 import { openPopover } from "./popover.ts";
-import { listRow, screenshotList, selectedVariant, variantLinks } from "./review-page.ts";
+import {
+  listRow,
+  openVariants,
+  screenshotList,
+  selectedVariant,
+  variantLinks,
+} from "./review-page.ts";
 
 const fixture = "/src/review/__tests__/route-fixture.html";
 
@@ -131,15 +137,19 @@ test("only the selected variant has a fill, and the fill is a rounded square", a
     }
     return names;
   };
+  await openVariants(page);
   expect(await filled()).toEqual(["React. Needs review"]);
-  const { height, radius } = await selectedVariant(page).evaluate((element) => ({
-    height: element.getBoundingClientRect().height,
-    radius: Number.parseFloat(getComputedStyle(element).borderTopLeftRadius),
-  }));
+  const { height, radius } = await variantLinks(page)
+    .first()
+    .evaluate((element) => ({
+      height: element.getBoundingClientRect().height,
+      radius: Number.parseFloat(getComputedStyle(element).borderTopLeftRadius),
+    }));
   expect(radius).toBeGreaterThan(0);
   expect(radius).toBeLessThan(height / 2);
   await variantLinks(page).filter({ hasText: "Dark" }).click();
   await expect(selectedVariant(page)).toHaveAccessibleName("Dark. Needs review");
+  await openVariants(page);
   await page.mouse.move(0, 0);
   await expect.poll(filled).toEqual(["Dark. Needs review"]);
 });

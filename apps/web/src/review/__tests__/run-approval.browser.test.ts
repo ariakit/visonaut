@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import type {} from "./fixture-api.ts";
 import { openPopover } from "./popover.ts";
-import { decisionArrow, selectedVariant, statusLine } from "./review-page.ts";
+import { expectVariant, decisionArrow, selectedVariant, statusLine } from "./review-page.ts";
 
 // The run approval (#275, step 4): one menu item with no key, and a
 // confirmation that names the counts. The fixture has 9 changes with no
@@ -77,7 +77,7 @@ test("the confirmation names the changes and the ones not opened, and one Undo r
     Object.assign(variant, { verdict: "rejected", source: "human", revision: 1 });
     window.reviewFixture.update(model);
   });
-  await expect(page.getByRole("link", { name: /^Wide\. Rejected/ })).toBeVisible();
+  await expectVariant(page, /^Wide\. Rejected/);
   await openPopover(approveArrow(page));
   const item = runItem(page, 8);
   // The item has no key.
@@ -123,9 +123,7 @@ test("the confirmation names the changes and the ones not opened, and one Undo r
   );
   await expect(selectedVariant(page)).toHaveAccessibleName(/^Solid\./);
   for (const key of approved) {
-    await expect(
-      page.getByRole("link", { name: new RegExp(`^${key}\\. Needs review`) }),
-    ).toBeVisible();
+    await expectVariant(page, new RegExp(`^${key}\\. Needs review`));
   }
   // One command, and one Undo of it.
   const calls = await page.evaluate(() => window.reviewFixture.calls);
@@ -215,13 +213,11 @@ test("a refused run approval says that nothing was saved and names the next step
   );
   await expect(line).not.toContainText("Review it again");
   await expect(line).toHaveAttribute("role", "alert");
+  await expect(approveArrow(page)).toBeFocused();
   // Nothing was saved, and the controls stay.
   for (const key of firstTargets) {
-    await expect(
-      page.getByRole("link", { name: new RegExp(`^${key}\\. Needs review`) }),
-    ).toBeVisible();
+    await expectVariant(page, new RegExp(`^${key}\\. Needs review`));
   }
-  await expect(approveArrow(page)).toBeFocused();
   // The reviewer can try again at once: the menu item opens the confirmation.
   await page.evaluate(() => window.reviewFixture.setBehavior("normal"));
   await confirmRunApproval(page);

@@ -55,7 +55,7 @@ A run must have its complete capture and finished comparison before review actio
 
 The screenshot list shows each screenshot with a change, in run order, with all its variants in one row. The status select of the list shows **Changes**, **Needs review**, **Rejected**, **Approved**, or **Unchanged**. The search reads the name and the key of each screenshot, and the browser, the color scheme, and the framework of each variant. The button **Display** selects how the rows look: **Pictures and facts**, **Large pictures**, or **Names only**. The browser remembers it, and also whether the list is hidden. Up, Down, and the advance after a decision follow the screenshots that the list shows. A link to a screenshot brings its row into view.
 
-Select a screenshot, then select a variant above the stage. The variants have one group for each browser, with a sun for the light variant and a moon for the dark one, and a mark for the state of each. When the browser and the color scheme do not tell the variants apart, each one shows its name. A browser without a change is left out until you step to it. Each variant is a link, so you can open it in a new tab.
+Select a screenshot, then select a variant above the stage. The control above the stage names the selected variant, with a mark for its state and its position, such as `3/12`. The buttons **Previous variant** and **Next variant** are beside it. The control opens a table of the variants of the screenshot: a column for each browser, a row for each size or other difference, a sun for the light variant and a moon for the dark one, and a mark for the state of each. When these differences do not tell the variants apart, the table is a list of their names. The table has the variants with a change, and it gets the unchanged ones when they load, for example after you select **Unchanged** or search. Each variant is a link, so you can open it in a new tab.
 
 A click on a screenshot, or a link that names no variant, opens the first variant that needs review, else the first change, else the first variant. Up, Down, and the buttons **Previous screenshot** and **Next screenshot** open the variant that you selected last in that screenshot. The button **Hide the list** (or **Show the list**) hides the screenshot list, and in a wide window `[` does the same. The header shows the progress of the review: the share of approved, rejected, and open changes, and a count such as `9 left`, `All approved`, or `2 rejected`. When the run has a result, the progress is a button that shows the result again. The header also says how many captures have looser comparison settings than the built-in policy, when a run has some.
 
@@ -151,7 +151,7 @@ Review shortcuts work across the page while enabled, subject to the native input
 | --------------------- | ------------------------------------------------------- |
 | Up / Down             | Previous or next screenshot; stop at each end           |
 | Left / Right          | Previous or next variant in the order on screen         |
-| Home / End            | On a variant: first or last variant                     |
+| Home / End            | In the table of variants: first or last variant         |
 | Arrow keys            | On a region box: the previous or next box               |
 | `1` through `6`       | Select that variant position, if it exists              |
 | `A` / `X`             | Approve or reject the current variant                   |
@@ -166,7 +166,7 @@ Review shortcuts work across the page while enabled, subject to the native input
 
 Each screenshot remembers its last selected variant. A first visit opens the first variant that needs review. If no variant needs review, it opens the first change, else the first variant. If a remembered variant is no longer available, the page selects the variant that a first visit would open and announces the change in the status line. If the address names a variant that the run does not have, for example after a newer state of the run, the page also selects the variant that a first visit would open, and the status line says **The selected variant is unavailable.** with the name of the variant that it shows. Arrow keys and visible controls reach variants beyond the first six.
 
-Held keys do not repeat review commands. Text fields, editable content, menus, and dialogs keep their own keys. The variants are one Tab stop, the selected one, and Left, Right, Home, and End on a variant select another one also while the shortcuts are off. The boxes of the changed regions are one Tab stop too, and the arrow keys move between them. Native Select All, Cut, and text-field Undo remain available. Escape never rejects an image.
+Held keys do not repeat review commands. Text fields, editable content, menus, and dialogs keep their own keys. The open table of variants is one Tab stop, the selected variant. Left, Right, Home, and End select another one, and Up and Down select the one above or below, also while the shortcuts are off. `1` through `6` work there while the shortcuts are on. A click or `Enter` on a variant closes the table. The boxes of the changed regions are one Tab stop too, and the arrow keys move between them. Native Select All, Cut, and text-field Undo remain available. Escape never rejects an image.
 
 ## Closed runs and export
 

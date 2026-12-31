@@ -150,47 +150,84 @@ export function isSizeChange({
 
 type VariantWithAxes = Pick<SessionVariant, "axes">;
 
-/** The variants of one screenshot that differ only in the color scheme. */
-export interface VariantRow<T> {
-  /** What they share, for example `Firefox`. */
+/** A row of the table: what its variants share, such as `Mobile`. */
+export interface VariantTableRow<T> {
+  /** Empty when the table has one row. */
   label: string;
-  variants: T[];
+  /** One cell for each column, with light and then dark. A cell can be empty. */
+  cells: T[][];
 }
 
-/** True for an axis that tells two rows of the screenshot apart. */
-function namesRow(variants: readonly VariantWithAxes[], axis: VariantAxisName) {
-  if (axis === "browser") return true;
-  // The color scheme tells the variants of one row apart.
-  if (axis === "colorScheme") return false;
+export interface VariantTable<T> {
+  /** The browsers. */
+  columns: string[];
+  rows: VariantTableRow<T>[];
+  /**
+   * The axis with the light and the dark variant of a cell. It is absent when
+   * the variants differ in neither.
+   */
+  tone?: "colorScheme" | "style";
+}
+
+const browserOrder: readonly Browser[] = ["chromium", "firefox", "webkit"];
+
+/**
+ * The axis that tells light from dark. A preview can set its own style, and
+ * then every variant has one scheme. Another style, such as `compact`, is
+ * neither light nor dark.
+ */
+function getTone(variants: readonly VariantWithAxes[], axes: readonly VariantAxisName[]) {
+  if (axes.includes("colorScheme")) return "colorScheme";
+  if (!axes.includes("style")) return undefined;
+  const isTone = variants.every(({ axes: { style } }) => style === "light" || style === "dark");
+  return isTone ? "style" : undefined;
+}
+
+/** The axes with more than one value in the screenshot. */
+function getDifferentAxes(variants: readonly VariantWithAxes[]) {
   // The style repeats the color scheme for almost every screenshot.
-  if (axis === "style" && variants.every(({ axes }) => axes.style === axes.colorScheme)) {
-    return false;
-  }
-  return new Set(variants.map(({ axes }) => axes[axis])).size > 1;
+  const repeatsScheme = variants.every(({ axes }) => axes.style === axes.colorScheme);
+  return variantAxisOrder.filter((axis) => {
+    if (axis === "style" && repeatsScheme) return false;
+    return new Set(variants.map(({ axes }) => axes[axis])).size > 1;
+  });
 }
 
 /**
- * The variants by what they share: one row for each browser, with light and
- * then dark. The rows keep the order of their first variant. Null when the axes
- * do not tell the variants apart, for example for names of another form.
+ * The variants as a table: a column for each browser, a row for the other
+ * axes, and light before dark in each cell. The rows keep the order of their
+ * first variant. The columns have a fixed order: the first row can lack a
+ * browser, and the variants in the order of the table must give the same table
+ * again. Null when the axes do not tell the variants apart, for example for
+ * names of another form.
  */
-export function getVariantMatrix<T extends VariantWithAxes>(
+export function getVariantTable<T extends VariantWithAxes>(
   variants: readonly T[],
-): VariantRow<T>[] | null {
-  const axes = variantAxisOrder.filter((axis) => namesRow(variants, axis));
-  const rows = new Map<string, VariantRow<T>>();
+): VariantTable<T> | null {
+  const axes = getDifferentAxes(variants);
+  const tone = getTone(variants, axes);
+  const rowAxes = axes.filter((axis) => axis !== "browser" && axis !== tone);
+  const getRow = (variant: T) =>
+    rowAxes.length ? getVariantWords(variant, rowAxes).join(", ") || "Default" : "";
+  const browsers = browserOrder.filter((browser) =>
+    variants.some((variant) => variant.axes.browser === browser),
+  );
+  const columns = browsers.map((browser) => formatAxisValue("browser", browser));
+  const rows = new Map<string, VariantTableRow<T>>();
   for (const variant of variants) {
-    const { colorScheme } = variant.axes;
-    const label = getVariantWords(variant, axes).join(" ");
-    const row = rows.get(label) ?? { label, variants: [] };
-    if (row.variants.some((entry) => entry.axes.colorScheme === colorScheme)) return null;
-    // Light comes first in each row, so the columns say the same thing.
-    if (colorScheme === "light") {
-      row.variants.unshift(variant);
-    } else {
-      row.variants.push(variant);
-    }
+    const label = getRow(variant);
+    const row = rows.get(label) ?? { label, cells: columns.map((): T[] => []) };
     rows.set(label, row);
+    const cell = row.cells[browsers.indexOf(variant.axes.browser)];
+    if (!cell) return null;
+    const value = tone && variant.axes[tone];
+    if (cell.some((entry) => !tone || entry.axes[tone] === value)) return null;
+    // Light comes first in each cell, so the columns say the same thing.
+    if (value === "light") {
+      cell.unshift(variant);
+    } else {
+      cell.push(variant);
+    }
   }
-  return [...rows.values()];
+  return { columns, rows: [...rows.values()], tone };
 }
