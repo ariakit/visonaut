@@ -1,5 +1,20 @@
 # visonaut
 
+## 0.6.12
+
+### Higher limits for one capture job
+
+`visonaut submit` no longer refuses a capture archive with a `manifest.json` above 8 MiB or with more than 5,000 files. One capture job can now hold 20,000 captures, the same as a run:
+
+- `manifest.json` can have 64 MiB, and the reporter writes it without whitespace, so it is about 30% smaller.
+- The archive can have 20,000 images.
+
+An error about a limit now names the limit, with the size and the largest size that Submit accepts. The reporter also checks these limits, so the capture job fails before Submit starts.
+
+### Other updates
+
+- Fixed Submit failing with `A carried visual job has no unique original execution` from the second partial rerun of a workflow on, and failing at once on a temporary GitHub error, such as HTTP 502, when it looks up jobs and artifacts.
+
 ## 0.6.11
 
 - Fixed Submit failing at once when the service could not reach GitHub because of a GitHub server error, timeout, or network error (HTTP 503, `github_unavailable`). The service now marks these errors as retryable, and Submit retries them with a growing wait within the same deadline. Submit still stops at once when GitHub refuses the request in a way that repeats, such as a missing resource or a rate limit.
