@@ -1,9 +1,10 @@
 import { downloadCaptureArchive } from "./artifact-archive.js";
 import { join } from "node:path";
 import { captureJobNames, digestJson, type CaptureSource } from "@visonaut/protocol";
-import { CliError, record } from "./errors.js";
+import { CliError } from "./errors.js";
 import { validateEnvironment } from "./environment.js";
 import { loadCapture, validateImages } from "./files.js";
+import { githubReader } from "./github-api.js";
 
 interface DownloadCapturesParams {
   shards: string[];
@@ -80,58 +81,12 @@ export async function downloadCaptures({
   ) {
     throw new CliError("The required capture job set is invalid.", 4);
   }
-  const root = `https://api.github.com/repos/${repository}`;
-  const read = async (path: string) => {
-    const response = await fetchImpl(`${root}${path}`, {
-      headers: {
-        Authorization: `Bearer ${required(environment, "GH_TOKEN")}`,
-        Accept: "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2026-03-10",
-      },
-      redirect: "error",
-      signal: AbortSignal.timeout(30_000),
-    });
-    if (!response.ok) {
-      throw new CliError(`GitHub capture evidence is unavailable (HTTP ${response.status}).`);
-    }
-    const value: unknown = await response.json();
-    if (!record(value)) {
-      throw new CliError("GitHub capture evidence is malformed.");
-    }
-    return value;
-  };
-  const list = async (path: string, field: string) => {
-    const entries: Record<string, unknown>[] = [];
-    let total: number | undefined;
-    for (let page = 1; page <= 20; page++) {
-      const body = await read(`${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${page}`);
-      const values = body[field];
-      if (
-        !Number.isSafeInteger(body.total_count) ||
-        Number(body.total_count) < 0 ||
-        Number(body.total_count) > 2000 ||
-        !Array.isArray(values) ||
-        values.some((value) => !record(value)) ||
-        (total !== undefined && body.total_count !== total)
-      ) {
-        throw new CliError("The complete GitHub capture inventory is unavailable.");
-      }
-      total = Number(body.total_count);
-      for (const value of values) {
-        if (record(value)) {
-          entries.push(value);
-        }
-      }
-      if (entries.length === total) {
-        return entries;
-      }
-      if (values.length !== 100 || entries.length > total) {
-        break;
-      }
-    }
-    throw new CliError("The GitHub capture inventory is incomplete.");
-  };
-  const current = await read(`/actions/runs/${runId}`);
+  const github = githubReader({
+    repository,
+    token: required(environment, "GH_TOKEN"),
+    fetchImpl,
+  });
+  const current = await github.read(`/actions/runs/${runId}`);
   if (
     current.run_attempt !== attempt ||
     String(current.id) !== runId ||
@@ -146,7 +101,7 @@ export async function downloadCaptures({
   if (!Number.isFinite(attemptStart)) {
     throw new CliError("The workflow start time is unavailable.");
   }
-  const jobs = await list(`/actions/runs/${runId}/jobs?filter=latest`, "jobs");
+  const jobs = await github.jobs(`/actions/runs/${runId}/jobs?filter=latest`);
   const captures = jobs.filter(
     (job) => typeof job.name === "string" && names.shard(job.name) !== undefined,
   );
@@ -156,7 +111,15 @@ export async function downloadCaptures({
   ) {
     throw new CliError("The workflow does not contain exactly the required visual shards.", 4);
   }
-  const artifacts = await list(`/actions/runs/${runId}/artifacts`, "artifacts");
+  const artifacts = await github.artifacts(`/actions/runs/${runId}/artifacts`);
+  const attempts = new Map<number, Record<string, unknown>[]>();
+  const attemptJobs = async (sourceAttempt: number) => {
+    const known = attempts.get(sourceAttempt);
+    if (known) return known;
+    const historical = await github.jobs(`/actions/runs/${runId}/attempts/${sourceAttempt}/jobs`);
+    attempts.set(sourceAttempt, historical);
+    return historical;
+  };
   const sources: { shard: string; directory: string; source: CaptureSource }[] = [];
   for (const shard of shards) {
     const wrapper = captures.find((job) => job.name === names.name(shard));
@@ -176,31 +139,25 @@ export async function downloadCaptures({
         throw new CliError("A rerun visual shard needs fresh evidence.", 4);
       }
     } else {
-      const matches: Record<string, unknown>[] = [];
+      // GitHub copies a carried job into each later attempt, with a new ID and
+      // the number of that attempt. The earliest match is the original.
+      let matches: Record<string, unknown>[] = [];
       for (let sourceAttempt = 1; sourceAttempt < attempt; sourceAttempt++) {
-        const historical = await list(
-          `/actions/runs/${runId}/attempts/${sourceAttempt}/jobs`,
-          "jobs",
-        );
-        for (const source of historical) {
-          if (
-            source.status !== "completed" ||
-            source.conclusion !== "success" ||
-            source.name !== wrapper.name ||
-            source.run_attempt !== sourceAttempt ||
-            source.head_sha !== current.head_sha ||
-            String(source.run_id) !== runId
-          ) {
-            continue;
-          }
-          if (
-            execution(source).completed < attemptStart &&
-            execution(source).facts === wrapperExecution.facts &&
-            !matches.some((match) => match.id === source.id)
-          ) {
-            matches.push(source);
-          }
-        }
+        const historical = await attemptJobs(sourceAttempt);
+        matches = historical.filter((source) => {
+          if (source.status !== "completed") return false;
+          if (source.conclusion !== "success") return false;
+          if (source.name !== wrapper.name) return false;
+          if (source.run_attempt !== sourceAttempt) return false;
+          if (source.head_sha !== current.head_sha) return false;
+          if (String(source.run_id) !== runId) return false;
+          const sourceExecution = execution(source);
+          return (
+            sourceExecution.completed < attemptStart &&
+            sourceExecution.facts === wrapperExecution.facts
+          );
+        });
+        if (matches.length) break;
       }
       if (matches.length !== 1 || !matches[0]) {
         throw new CliError(
@@ -233,7 +190,7 @@ export async function downloadCaptures({
     await (download
       ? download(name, target)
       : downloadCaptureArchive({
-          url: `${root}/actions/artifacts/${artifact.id}/zip`,
+          url: `${github.root}/actions/artifacts/${artifact.id}/zip`,
           token: required(environment, "GH_TOKEN"),
           directory: target,
           fetchImpl,
@@ -263,7 +220,7 @@ export async function downloadCaptures({
       },
     });
   }
-  const after = await read(`/actions/runs/${runId}`);
+  const after = await github.read(`/actions/runs/${runId}`);
   if (
     after.run_attempt !== attempt ||
     after.head_sha !== current.head_sha ||

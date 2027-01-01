@@ -189,7 +189,7 @@ function retryDelay(value: string | null): number | undefined {
 }
 
 /** The wait after a failed attempt of a transient read: 1 s, 2 s, 4 s, and 8 s. */
-function backoffDelay(attempt: number) {
+export function backoffDelay(attempt: number) {
   return 1000 * 2 ** (attempt - 1) + Math.floor(Math.random() * 250);
 }
 
@@ -203,12 +203,12 @@ function isTransientStatus(status: number, error: Record<string, unknown> | unde
   return error?.code === undefined || error.retryable === true;
 }
 
-/** The token endpoint of GitHub is not the service, so a 500 counts with the edge statuses. */
-function oidcTransientStatus(status: number) {
+/** GitHub is not the service, so a 500 counts with the edge statuses. */
+export function githubTransientStatus(status: number) {
   return status === 500 || status === 502 || status === 503 || status === 504;
 }
 
-function transientNetworkError(error: unknown) {
+export function transientNetworkError(error: unknown) {
   if (!(error instanceof Error) || error instanceof CliError) return false;
   if (error.name === "AbortError") return false;
   // A TimeoutError is the limit of one attempt or the whole deadline. At the deadline, `canWait`
@@ -314,7 +314,7 @@ export async function request({
         // The answer is from GitHub, not from Visonaut. Print no code or reference from it.
         await response.body?.cancel();
         const delay = retryDelay(response.headers.get("Retry-After")) ?? backoffDelay(attempt);
-        if (oidcTransientStatus(response.status) && canWait(attempt, delay)) {
+        if (githubTransientStatus(response.status) && canWait(attempt, delay)) {
           await wait(delay);
           continue;
         }

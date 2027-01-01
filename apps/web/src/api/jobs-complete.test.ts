@@ -14,20 +14,55 @@ describe("terminal workflow job enumeration", () => {
       paths.push(path);
       const page = Number(new URL(path, "https://api.github.com").searchParams.get("page"));
       return {
-        total_count: 101,
+        total_count: 31,
         jobs:
           page === 1
-            ? Array.from({ length: 100 }, (_, index) => ({
+            ? Array.from({ length: 30 }, (_, index) => ({
                 id: index + 1,
                 name: `capture / key-${index}`,
               }))
-            : [{ id: 101, name: "capture / custom-opaque-shard" }],
+            : [{ id: 31, name: "capture / custom-opaque-shard" }],
       };
     });
     const jobs = await completeWorkflowJobs(client, "456");
-    expect(jobs).toHaveLength(101);
-    expect(jobs[100]?.name).toBe("capture / custom-opaque-shard");
-    expect(paths).toHaveLength(2);
+    expect(jobs).toHaveLength(31);
+    expect(jobs[30]?.name).toBe("capture / custom-opaque-shard");
+    // GitHub fails for larger pages of a partial rerun.
+    expect(paths).toEqual([
+      "/repos/ariakit/ariakit/actions/runs/456/jobs?filter=latest&per_page=30&page=1",
+      "/repos/ariakit/ariakit/actions/runs/456/jobs?filter=latest&per_page=30&page=2",
+    ]);
+  });
+
+  it("reads the list again when GitHub adds a job between two pages", async () => {
+    let total = 31;
+    const pages: number[] = [];
+    const client = github(async (path) => {
+      const page = Number(new URL(path, "https://api.github.com").searchParams.get("page"));
+      pages.push(page);
+      // The second request of the first read finds one more job.
+      if (pages.length === 2) total = 32;
+      const first = (page - 1) * 30;
+      const length = Math.min(30, total - first);
+      return {
+        total_count: total,
+        jobs: Array.from({ length }, (_, index) => ({ id: first + index + 1 })),
+      };
+    });
+    expect(await completeWorkflowJobs(client, "456", 2)).toHaveLength(32);
+    expect(pages).toEqual([1, 2, 1, 2]);
+  });
+
+  it("stops when the list changes in each read", async () => {
+    let total = 31;
+    const client = github(async () => {
+      total += 1;
+      return {
+        total_count: total,
+        jobs: Array.from({ length: 30 }, (_, index) => ({ id: index + 1 })),
+      };
+    });
+    await expect(completeWorkflowJobs(client, "456", 2)).rejects.toThrow("count is unavailable");
   });
 
   it("rejects a truncated or duplicated terminal job set", async () => {

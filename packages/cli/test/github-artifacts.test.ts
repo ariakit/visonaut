@@ -2,12 +2,13 @@ import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { digestJson } from "@visonaut/protocol";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { downloadCaptures } from "../src/github-artifacts.js";
-import { fixture } from "./fixture.js";
+import { fixture, skipBackoffWaits } from "./fixture.js";
 
 const directories: string[] = [];
 afterEach(async () => {
+  vi.unstubAllGlobals();
   for (const directory of directories.splice(0)) {
     await rm(directory, { recursive: true, force: true });
   }
@@ -240,6 +241,169 @@ it("carries a successful second execution after an earlier failed visual attempt
     jobId: "299",
     artifactName: test.artifact.name,
   });
+});
+// GitHub copies a carried job into each attempt, with a new ID and the number of
+// that attempt: https://github.com/ariakit/visonaut/issues/765
+it("finds the original of a capture that two partial reruns carried", async () => {
+  const test = await setup();
+  test.environment.GITHUB_RUN_ATTEMPT = "3";
+  test.run.run_attempt = 3;
+  test.run.run_started_at = "2026-09-22T16:00:00Z";
+  const original = { ...test.capture };
+  const copy = { ...original, id: 199, run_attempt: 2 };
+  test.capture.run_attempt = 3;
+  test.capture.id = 299;
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    if (url.pathname.includes("/attempts/1/jobs")) {
+      return Response.json({ total_count: 1, jobs: [original] });
+    }
+    if (url.pathname.includes("/attempts/2/jobs")) {
+      return Response.json({ total_count: 1, jobs: [copy] });
+    }
+    return test.fetchImpl(input, init);
+  };
+  const sources = await downloadCaptures({
+    shards: ["linux"],
+    directory: test.root,
+    environment: test.environment,
+    fetchImpl,
+    download: test.download,
+  });
+  expect(sources[0]?.source).toMatchObject({
+    workflowAttempt: 1,
+    jobId: "99",
+    artifactName: test.artifact.name,
+  });
+});
+it("refuses two jobs of the earliest attempt with the same execution", async () => {
+  const test = await setup();
+  test.environment.GITHUB_RUN_ATTEMPT = "2";
+  test.run.run_attempt = 2;
+  test.run.run_started_at = "2026-09-22T15:00:00Z";
+  const original = { ...test.capture };
+  test.capture.run_attempt = 2;
+  test.capture.id = 199;
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    if (url.pathname.includes("/attempts/1/jobs")) {
+      return Response.json({ total_count: 2, jobs: [original, { ...original, id: 100 }] });
+    }
+    return test.fetchImpl(input, init);
+  };
+  await expect(
+    downloadCaptures({
+      shards: ["linux"],
+      directory: test.root,
+      environment: test.environment,
+      fetchImpl,
+      download: test.download,
+    }),
+  ).rejects.toThrow("no unique original execution");
+});
+
+describe("GitHub failures", () => {
+  const downloadWith = async (fail: (jobReads: number) => Response | Error | undefined) => {
+    const test = await setup();
+    let jobReads = 0;
+    const fetchImpl: typeof fetch = async (input, init) => {
+      if (new URL(String(input)).pathname.endsWith("/jobs")) {
+        jobReads += 1;
+        const failure = fail(jobReads);
+        if (failure instanceof Error) throw failure;
+        if (failure) return failure;
+      }
+      return test.fetchImpl(input, init);
+    };
+    const result = downloadCaptures({
+      shards: ["linux"],
+      directory: test.root,
+      environment: test.environment,
+      fetchImpl,
+      download: test.download,
+    });
+    // The test reads the failure after it reads the number of requests.
+    const error = await result.then(
+      () => null,
+      (reason: unknown) => reason,
+    );
+    return { error, jobReads };
+  };
+
+  it.each([
+    ["an HTTP 502", () => new Response("Server Error", { status: 502 })],
+    ["a network error", () => new TypeError("fetch failed")],
+  ])("continues after %s", async (_name, failure) => {
+    const delays = skipBackoffWaits();
+    const { error, jobReads } = await downloadWith((read) => (read === 1 ? failure() : undefined));
+    expect(error).toBeNull();
+    expect(jobReads).toBe(2);
+    expect(delays).toHaveLength(1);
+  });
+
+  it("stops with the status after 8 failures", async () => {
+    const delays = skipBackoffWaits();
+    const { error, jobReads } = await downloadWith(() => new Response(null, { status: 502 }));
+    expect(error).toMatchObject({
+      message: "GitHub capture evidence is unavailable (HTTP 502).",
+    });
+    expect(jobReads).toBe(8);
+    expect(delays.map((delay) => Math.floor(delay / 1000))).toEqual([1, 2, 4, 8, 8, 8, 8]);
+  });
+
+  it.each([401, 403, 404, 429])("does not retry HTTP %i", async (status) => {
+    const { error, jobReads } = await downloadWith(() => new Response(null, { status }));
+    expect(error).toMatchObject({
+      message: `GitHub capture evidence is unavailable (HTTP ${status}).`,
+    });
+    expect(jobReads).toBe(1);
+  });
+
+  it("does not print the text of a network error", async () => {
+    skipBackoffWaits();
+    const { error } = await downloadWith(() => new TypeError("secret-url"));
+    expect(error).toMatchObject({ message: "GitHub capture evidence is unavailable." });
+  });
+});
+
+it("reads small pages of jobs, and reads them again when a job is added", async () => {
+  const test = await setup();
+  const jobs = [
+    test.capture,
+    ...Array.from({ length: 30 }, (_, index) => ({
+      ...test.capture,
+      id: 1000 + index,
+      name: `Other ${index}`,
+    })),
+  ];
+  const requests: string[] = [];
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    if (!url.pathname.endsWith("/jobs")) return test.fetchImpl(input, init);
+    requests.push(url.search);
+    const page = Number(url.searchParams.get("page"));
+    if (requests.length === 2) {
+      jobs.push({ ...test.capture, id: 2000, name: "Added" });
+    }
+    return Response.json({
+      total_count: jobs.length,
+      jobs: jobs.slice((page - 1) * 30, page * 30),
+    });
+  };
+  const sources = await downloadCaptures({
+    shards: ["linux"],
+    directory: test.root,
+    environment: test.environment,
+    fetchImpl,
+    download: test.download,
+  });
+  expect(sources).toHaveLength(1);
+  expect(requests).toEqual([
+    "?filter=latest&per_page=30&page=1",
+    "?filter=latest&per_page=30&page=2",
+    "?filter=latest&per_page=30&page=1",
+    "?filter=latest&per_page=30&page=2",
+  ]);
 });
 it("requires a fresh artifact when a capture shard executed in this rerun", async () => {
   const test = await setup();

@@ -1,5 +1,15 @@
 import { ProtocolError, validateKey } from "./validate.js";
 
+/**
+ * The page size of a job list of a workflow attempt. GitHub needs about 0.15 s
+ * for each job that a partial rerun carried over, and answers HTTP 502 after
+ * about 10 s. A page of 100 jobs takes longer than that.
+ */
+export const workflowJobsPerPage = 30;
+
+/** The most jobs that a workflow attempt can have here. */
+export const maximumWorkflowJobs = 2000;
+
 /** Bind shard keys to complete workflow names with one literal {shard} slot. */
 export function captureJobNames(template: string) {
   const parts = template.split("{shard}");

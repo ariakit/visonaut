@@ -6,6 +6,7 @@ import {
   type JWTPayload,
   type JWTVerifyGetKey,
 } from "jose";
+import { maximumWorkflowJobs, workflowJobsPerPage } from "@visonaut/protocol";
 import { numericId, record, SecurityError, textField } from "./errors.js";
 import type { GitHubClient } from "./github.js";
 
@@ -360,10 +361,11 @@ export async function verifyGitHubOidc({
 }
 
 async function findSignedJob(github: GitHubClient, run: RunReservation, checkRunId: string) {
-  for (let page = 1; page <= 20; page += 1) {
+  const maximumPages = Math.ceil(maximumWorkflowJobs / workflowJobsPerPage);
+  for (let page = 1; page <= maximumPages; page += 1) {
     const result = record(
       await github.request(
-        `/repos/${github.repository}/actions/runs/${run.workflowRunId}/attempts/${run.workflowAttempt}/jobs?per_page=100&page=${page}`,
+        `/repos/${github.repository}/actions/runs/${run.workflowRunId}/attempts/${run.workflowAttempt}/jobs?per_page=${workflowJobsPerPage}&page=${page}`,
       ),
     );
     if (!Array.isArray(result.jobs)) {
@@ -378,7 +380,7 @@ async function findSignedJob(github: GitHubClient, run: RunReservation, checkRun
         return job;
       }
     }
-    if (result.jobs.length < 100) break;
+    if (result.jobs.length < workflowJobsPerPage) break;
   }
   throw new SecurityError("untrusted_job", 403, "The signed job is not in this workflow attempt.");
 }

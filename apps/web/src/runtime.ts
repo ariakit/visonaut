@@ -429,8 +429,9 @@ async function runPass({ env, message, delivery, pass }: RunPassParams) {
       const report: { causes?: CountedCause[]; items?: FailedItem[] } = result;
       logItemCauses(kind, report.causes, report.items);
       // A staged run that is not ready is an error of the result. The step
-      // tries it again, and a run that fails 5 times gets its own alert, so
-      // the errors of the staged runs do not raise the alert of the step.
+      // tries it again, and a run that fails 5 times, or 4 times because of
+      // GitHub, gets its own alert, so the errors of the staged runs do not
+      // raise the alert of the step.
       const failed = "pending" in result ? result.pending.length : 0;
       const progressed =
         kind === "staged"

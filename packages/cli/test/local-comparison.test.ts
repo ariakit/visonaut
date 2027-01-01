@@ -8,7 +8,7 @@ import { PNG } from "pngjs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ImagePool } from "../src/image-pool.js";
 import { comparePixels, decodePng } from "../src/png-comparison.js";
-import { fixture } from "./fixture.js";
+import { fixture, skipBackoffWaits } from "./fixture.js";
 import { json, pageService, referencePage } from "./page-service.js";
 import type { PageServiceOptions, Prepared, ReferenceEntry } from "./page-service.js";
 import { submitShard } from "./trusted.js";
@@ -948,19 +948,6 @@ it("fails clearly when the service says that the reference is stale", async () =
   expect(result.error).toContain("Rerun Submit");
   expect(service.pageRequests()).toBe(0);
 });
-
-/** Record each backoff wait of one second or more, and end it at once. */
-function skipBackoffWaits(onSkip?: (delay: number) => void) {
-  const delays: number[] = [];
-  const realSetTimeout = globalThis.setTimeout;
-  vi.stubGlobal("setTimeout", (handler: () => void, delay?: number) => {
-    if (delay === undefined || delay < 1000) return realSetTimeout(handler, delay);
-    delays.push(delay);
-    onSkip?.(delay);
-    return realSetTimeout(handler, 0);
-  });
-  return delays;
-}
 
 /**
  * A clock that counts the skipped waits and the expired time limits as elapsed time. A time limit

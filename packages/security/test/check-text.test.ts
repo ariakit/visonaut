@@ -120,6 +120,7 @@ const otherTitles = [
   "Visual capture is not required",
   "Visual capture was superseded",
   "Visual capture did not complete",
+  "Visual capture did not complete. Rerun the failed jobs.",
 ];
 
 it("gives no two states the same title, for each set of counts", () => {

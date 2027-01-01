@@ -5,7 +5,7 @@ import { FIXED_DIGEST } from "@visonaut/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { prepareBundleSubmission } from "../src/bundle-submit.js";
 import { loadSubmission } from "../src/submission.js";
-import { bundlePair } from "./fixture.js";
+import { bundlePair, skipBackoffWaits } from "./fixture.js";
 
 const captures = vi.hoisted(() => ({ downloadCaptures: vi.fn() }));
 // Workflow tests cover artifact and job provenance. These cases start at the downloaded bundles.
@@ -30,7 +30,7 @@ const submitJob = {
 };
 
 /** Run the signed Submit preparation with the answers of GitHub and the service. */
-async function prepare(retired: Record<string, string> = {}) {
+async function prepare(retired: Record<string, string> = {}, githubFailures: number[] = []) {
   const { linux, safari } = await bundlePair(directories);
   captures.downloadCaptures.mockResolvedValue([
     { shard: "linux", directory: linux.directory },
@@ -46,7 +46,9 @@ async function prepare(retired: Record<string, string> = {}) {
       return Response.json({ value: idToken });
     }
     if (url.hostname === "api.github.com") {
-      return Response.json({ jobs: [submitJob] });
+      const status = githubFailures.shift();
+      if (status) return new Response("Server Error", { status });
+      return Response.json({ total_count: 1, jobs: [submitJob] });
     }
     return Response.json({ state: "pending" });
   });
@@ -79,6 +81,17 @@ describe("signed Submit with the fixed digest", () => {
       "run.actions.githubusercontent.com/id-token",
       "api.github.com/repos/ariakit/ariakit/actions/runs/456/attempts/1/jobs",
     ]);
+  });
+
+  it("finds the signed Submit job after a temporary GitHub failure", async () => {
+    skipBackoffWaits();
+    const { submission, requests } = await prepare({}, [502]);
+    expect(submission.job).toEqual({ id: "99", attempt: 1 });
+    expect(requests.filter((request) => request.startsWith("api.github.com"))).toHaveLength(2);
+  });
+
+  it("names the status when GitHub refuses the list of the signed Submit job", async () => {
+    await expect(prepare({}, [404])).rejects.toThrow("(HTTP 404)");
   });
 
   // Ariakit sets both variables until the release of this CLI. They change nothing.

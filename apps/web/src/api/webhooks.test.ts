@@ -843,6 +843,60 @@ describe("pre-run App checks", () => {
     });
   });
 
+  it.each([
+    { name: "waits for its run", run: null, wakes: true },
+    { name: "has an unsealed run", run: "uploading", wakes: true },
+    { name: "has a sealed run", run: "comparing", wakes: false },
+  ])(
+    "wakes ingestion at the end of a later attempt when the earlier Submit $name",
+    async ({ run, wakes }) => {
+      const fixture = preRunFixture();
+      const context = apiContext(await githubBindings(preRunBindings, fixture));
+      const send = vi.fn(async () => {});
+      context.operations.send = send;
+      const candidate = await candidateForWebhook(fixture.github, fixture.webhook);
+      if (!candidate) throw new Error("Missing App candidate");
+      await ensurePreRunCheck(context, fixture.github, candidate, fixture.webhook);
+      await findPreRunCheck(context, fixture.github, {
+        testedSha: mergeSha,
+        workflowRunId: "77",
+        workflowAttempt: 1,
+      });
+      const id = crypto.randomUUID();
+      await database
+        .prepare(`INSERT INTO ingest_staged_runs
+        (id,repository_id,workflow_run_id,workflow_attempt,tested_sha,workflow_source_digest,
+          caller_workflow_path,reusable_workflow_ref,capture_job_prefix,submit_job_name,
+          verified_json,submitted_at,reconcile_failures,created_at)
+        VALUES (?,'100','77',1,?,'digest','caller','reusable','capture','submit','{}',1,5,?)`)
+        .bind(id, mergeSha, Date.now())
+        .run();
+      if (run) {
+        await database
+          .prepare(
+            "INSERT INTO visonaut_runs(id,project_id,external_run_id,attempt,kind,tested_sha,lineage_key,plan_digest,plan_json,state,created_at) VALUES(?,'project','77',1,'pull_request',?,'pr:7','policy','{}',?,?)",
+          )
+          .bind(id, mergeSha, run, Date.now())
+          .run();
+      }
+      // Only unrelated jobs ran again, so no signed job owns attempt 2.
+      fixture.state.run.run_attempt = 2;
+      fixture.state.run.conclusion = "success";
+      const webhook = fixture.workflowWebhook();
+      webhook.payload.repository = { id: 100 };
+      webhook.payload.installation = installation;
+      webhook.payload.sender = sender;
+      await processWebhook(context, webhook);
+      expect(send.mock.calls).toEqual(wakes ? [[{ kind: "ingest" }]] : []);
+      expect(
+        await database
+          .prepare("SELECT reconcile_failures FROM ingest_staged_runs WHERE id=?")
+          .bind(id)
+          .first(),
+      ).toEqual({ reconcile_failures: wakes ? 0 : 5 });
+    },
+  );
+
   it("posts one starting status when a verified submit starts", async () => {
     const fixture = preRunFixture();
     fixture.state.files = [{ filename: "app/src/index.ts", status: "modified" }];

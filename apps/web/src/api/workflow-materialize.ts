@@ -6,7 +6,7 @@ import {
   type CaptureRowImage,
   type ProfileRecord,
 } from "@visonaut/protocol";
-import { createGitHubClient, SecurityError } from "@visonaut/security";
+import { createGitHubClient, GitHubUnavailableError, SecurityError } from "@visonaut/security";
 import {
   ConflictError,
   IncompleteError,
@@ -38,8 +38,9 @@ import {
 import type { CapturePagesStream, CapturesPage } from "../capture-pages.ts";
 import { inventoryPointer, openInventory } from "../inventory-records.ts";
 import { relatedRunEvidence } from "./lineage.js";
-import { findPreRunCheck, requireVisualPlan } from "./pre-run.js";
+import { failReplacedAttemptCheck, findPreRunCheck, requireVisualPlan } from "./pre-run.js";
 import {
+  ReplacedAttemptError,
   reconcileWorkflowJobSet,
   verifiedWorkflowContinuation,
   type ReconciledBundle,
@@ -809,6 +810,36 @@ export async function materializeWorkflowRun(context: ApiContext, stagedRunId: s
   return context.service.run(run.id);
 }
 
+interface StagedAttempt {
+  id: string;
+  workflow_run_id: string;
+  workflow_attempt: number;
+}
+
+/** Show the failure of an attempt that can no longer complete, so that its status does not wait. */
+async function failReplacedAttempt(context: ApiContext, staged: StagedAttempt) {
+  const reason =
+    "A later workflow attempt ran a required visual job again and ended. Rerun its failed jobs.";
+  const run = await context.database
+    .prepare("SELECT state FROM visonaut_runs WHERE id = ?")
+    .bind(staged.id)
+    .first<{ state: string }>();
+  try {
+    if (run) {
+      await context.service.failRun({ runId: staged.id, reason, now: Date.now() });
+      return;
+    }
+    await failReplacedAttemptCheck(
+      context,
+      { workflowRunId: staged.workflow_run_id, workflowAttempt: staged.workflow_attempt },
+      reason,
+    );
+  } catch (error) {
+    // The next pass finds the same replaced attempt and tries again.
+    if (!(error instanceof ConflictError) && !(error instanceof SecurityError)) throw error;
+  }
+}
+
 /** Retry incomplete conversion after transient GitHub, D1, or R2 failures. */
 export async function reconcileStagedWorkflows(
   context: ApiContext,
@@ -876,13 +907,7 @@ export async function reconcileStagedWorkflows(
       Date.now() - delayedRetryMs,
       Math.min(limit, 100),
     )
-    .all<{
-      id: string;
-      workflow_run_id: string;
-      workflow_attempt: number;
-      reconcile_failures: number;
-      missing_original_failures: number;
-    }>();
+    .all<StagedAttempt & { reconcile_failures: number; missing_original_failures: number }>();
   const errors: Array<{ runId: string; code: string }> = [];
   const report: { causes?: CountedCause[] } = {};
   let progressed = 0;
@@ -902,7 +927,24 @@ export async function reconcileStagedWorkflows(
         runId: row.id,
         code: error instanceof SecurityError ? error.code : "incomplete",
       });
-      failures = Math.min(row.reconcile_failures + 1, retryBurst);
+      const replaced = error instanceof ReplacedAttemptError;
+      const transient = error instanceof GitHubUnavailableError && error.transient;
+      // A GitHub outage can outlast the burst and end at any time. It must not
+      // delay the next try by an hour, while the status shows a running capture.
+      const maximumFailures = replaced || transient ? retryBurst - 1 : retryBurst;
+      failures = Math.min(row.reconcile_failures + 1, maximumFailures);
+      if (transient && failures === maximumFailures) {
+        await recordEvent(context.database, {
+          kind: "staged-reconciliation",
+          subject,
+          code: "github-unavailable",
+          now: Date.now(),
+        });
+      }
+      if (replaced) {
+        await failReplacedAttempt(context, row);
+        await resolveEvents(context.database, "staged-reconciliation", subject, Date.now());
+      }
       missingOriginalFailures =
         error instanceof StagedOriginalUnavailableError
           ? Math.min(row.missing_original_failures + 1, retryBurst)

@@ -464,7 +464,7 @@ export async function runningSubmitJob(test: Awaited<ReturnType<typeof fixture>>
   };
   test.githubResponses.set(base, run);
   test.githubResponses.set(`${base}/attempts/1`, run);
-  test.githubResponses.set(`${base}/attempts/1/jobs?per_page=100&page=1`, {
+  test.githubResponses.set(`${base}/attempts/1/jobs?per_page=30&page=1`, {
     total_count: 1,
     jobs: [
       {
@@ -830,7 +830,7 @@ export async function terminalGitHub(
   });
   test.githubResponses.set(base, run);
   test.githubResponses.set(`${base}/attempts/1`, run);
-  test.githubResponses.set(`${base}/attempts/1/jobs?per_page=100&page=1`, {
+  test.githubResponses.set(`${base}/attempts/1/jobs?per_page=30&page=1`, {
     total_count: 2,
     jobs: [capture, submit],
   });
