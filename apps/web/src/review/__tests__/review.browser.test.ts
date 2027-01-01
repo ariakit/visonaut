@@ -32,6 +32,34 @@ declare global {
   }
 }
 
+/** Answers one image request with the SVG source. */
+type FulfillImage = (svg: string) => Promise<void>;
+
+/**
+ * Answers the image requests that match a DevTools URL pattern, and keeps the
+ * browser cache on. `page.route` turns the cache off. Since Chromium 161, this
+ * includes the images in memory, so an image that loaded before is requested
+ * again.
+ */
+async function routeCachedImages(
+  page: Page,
+  urlPattern: string,
+  handler: (url: string, fulfill: FulfillImage) => void | Promise<void>,
+) {
+  const client = await page.context().newCDPSession(page);
+  client.on("Fetch.requestPaused", ({ requestId, request }) =>
+    handler(request.url, async (svg) => {
+      await client.send("Fetch.fulfillRequest", {
+        requestId,
+        responseCode: 200,
+        responseHeaders: [{ name: "Content-Type", value: "image/svg+xml" }],
+        body: Buffer.from(svg).toString("base64"),
+      });
+    }),
+  );
+  await client.send("Fetch.enable", { patterns: [{ urlPattern }] });
+}
+
 async function focusWorkspace(page: Page) {
   await page.getByLabel("Review workspace", { exact: true }).focus();
 }
@@ -2808,9 +2836,9 @@ test("after the current variant is decoded, the 3 images of the next variant loa
   let nextServed = 0;
   let holdCurrent = true;
   const held: Array<() => Promise<void>> = [];
-  await page.route("**/preload/*.svg", async (route) => {
-    const name = new URL(route.request().url()).pathname.split("/").at(-1) ?? "";
-    const fulfill = () => route.fulfill({ contentType: "image/svg+xml", body: svg });
+  await routeCachedImages(page, "*/preload/*.svg", async (url, fulfillImage) => {
+    const name = new URL(url).pathname.split("/").at(-1) ?? "";
+    const fulfill = () => fulfillImage(svg);
     if (name.startsWith("React-")) {
       current.push(name);
       if (holdCurrent) {
@@ -2883,12 +2911,9 @@ test("the mask loads once with the two images, and D and the modes need no reque
   page,
 }) => {
   let requests = 0;
-  await page.route("**/lazy-diff.svg", (route) => {
+  await routeCachedImages(page, "*/lazy-diff.svg", (_, fulfill) => {
     requests++;
-    return route.fulfill({
-      contentType: "image/svg+xml",
-      body: '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400"/>',
-    });
+    return fulfill('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400"/>');
   });
   await page.evaluate(() => {
     const model = window.reviewFixture.model();
