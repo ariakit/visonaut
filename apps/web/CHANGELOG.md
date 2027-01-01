@@ -1,5 +1,37 @@
 # @visonaut/web
 
+## 0.3.15
+
+### New design for every page
+
+Each page of the app has a new design, in light and dark, and also for narrow windows. Among the changes:
+
+- The Queue shows the next run to review first. A run whose remaining changes are all rejected is now under **Waiting for the author** and no longer counts as a run to review.
+- The control above the screenshot names the selected variant in one line, and it opens a table of the variants. The arrow keys, the number keys, and the next variant after a decision follow the rows of that table.
+- The arrows beside **Approve** and **Reject** open the decision for the whole screenshot, and the one beside **Approve** also approves the rest of the run. They replace the **More** menu.
+- The new **Display** button of the screenshot list switches between pictures with facts, large pictures, and names only. The browser remembers it.
+
+### Faster Queue, runs, and saves
+
+The app waits less for the database and for GitHub. In our benchmarks:
+
+- Saving the first decision of a run page takes **55% less time**, and each later one **45% less time**.
+- Opening a run with 10,656 changes takes **35% less server time** and sends **55% less data**.
+- Loading all the unchanged screenshots of a run with 11,269 screenshots, such as for a search, takes **60% less time**.
+- Opening the Queue reads **95% fewer database rows** when most runs of the list are closed. The background work now stores the review counts of a run soon after it closes.
+- Finding the earlier copies of an unchanged image during an upload reads **94% fewer database rows** when many earlier runs have it.
+- In our installation, each search of the background work for failed status updates reads about 2,500 rows instead of 3.2 million.
+
+### Other updates
+
+- Changed the Visonaut result of a commit from a GitHub check run to a commit status, so a click on it in a pull request opens the run in Visonaut directly. A check run from before this change keeps its last result and gets no more updates. A required check named `Visonaut` with the Visonaut App as its source accepts the status, but GitHub requires both on a commit that also has an old check run, so such a commit whose check run did not pass needs a new commit.
+- Changed closed runs to keep the decision of each screenshot for about 30 days. The page of an older run still shows its review counts and lists each change, with the words **Decision deleted**. A decision that a newer run still needs stays longer.
+- Raised the database size at which production pauses new capture runs from 2 GiB to 4 GiB, and the size at which the Status page warns from 1.5 GiB to 3 GiB.
+- Fixed runs staying on **Capturing screenshots** after a partial rerun of their workflow. A run now completes soon after a GitHub outage ends, and its status fails when the rerun makes its screenshots unusable.
+- Fixed the GitHub check of a run taking minutes to show a review decision while other background work was running.
+- Fixed the variant control hiding the browser name when only variants of one browser changed.
+- Updated dependencies: `@visonaut/service@0.0.11`, `@visonaut/security@0.1.6`
+
 ## 0.3.14
 
 - Fixed Submit failing at once when the service could not reach GitHub because of a GitHub server error, timeout, or network error (HTTP 503, `github_unavailable`). The service now marks these errors as retryable, and Submit retries them with a growing wait within the same deadline. Submit still stops at once when GitHub refuses the request in a way that repeats, such as a missing resource or a rate limit.
