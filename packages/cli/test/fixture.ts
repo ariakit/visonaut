@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { FIXED_DIGEST, digestJson } from "@visonaut/protocol";
 import type { Capture, CaptureProfile, Manifest } from "@visonaut/protocol";
 import { PNG } from "pngjs";
+import { vi } from "vitest";
 
 // Submit decodes each candidate, so the bytes must be a PNG that passes image validation.
 const png = new PNG({ width: 1, height: 1 });
@@ -118,4 +119,17 @@ export async function bundlePair(directories: string[]) {
     await writeFile(source.manifestPath, JSON.stringify(source.manifest));
   }
   return { linux, safari, output };
+}
+
+/** Record each backoff wait of one second or more, and end it at once. */
+export function skipBackoffWaits(onSkip?: (delay: number) => void) {
+  const delays: number[] = [];
+  const realSetTimeout = globalThis.setTimeout;
+  vi.stubGlobal("setTimeout", (handler: () => void, delay?: number) => {
+    if (delay === undefined || delay < 1000) return realSetTimeout(handler, delay);
+    delays.push(delay);
+    onSkip?.(delay);
+    return realSetTimeout(handler, 0);
+  });
+  return delays;
 }

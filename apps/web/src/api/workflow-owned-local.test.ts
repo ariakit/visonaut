@@ -1728,7 +1728,7 @@ describe("trusted local Submit", () => {
       for (const job of jobs) {
         test.githubResponses.set(`/repos/ariakit/ariakit/actions/jobs/${job.id}`, job);
       }
-      test.githubResponses.set(`${base}/attempts/1/jobs?per_page=100&page=1`, {
+      test.githubResponses.set(`${base}/attempts/1/jobs?per_page=30&page=1`, {
         total_count: jobs.length,
         jobs,
       });
@@ -1745,12 +1745,12 @@ describe("trusted local Submit", () => {
       const advance = () => {
         test.githubResponses.set(base, next);
         test.githubResponses.set(`${base}/attempts/2`, next);
-        test.githubResponses.set(`${base}/attempts/2/jobs?per_page=100&page=1`, {
+        test.githubResponses.set(`${base}/attempts/2/jobs?per_page=30&page=1`, {
           total_count: wrappers.length,
           jobs: wrappers,
         });
       };
-      return { wrappers, advance };
+      return { base, wrappers, advance };
     };
 
     it.each(["before conversion", "after inventory commit"])(
@@ -1793,7 +1793,7 @@ describe("trusted local Submit", () => {
         }));
         advance();
         await expect(materializeWorkflowRun(test.context, test.runId)).rejects.toThrow(
-          "execution proof changed",
+          "ran a required visual job again",
         );
         expect(
           await database
@@ -1803,6 +1803,151 @@ describe("trusted local Submit", () => {
         ).toBeNull();
       },
     );
+
+    // https://github.com/ariakit/visonaut/issues/765
+    it("completes the signed attempt in the pass after a long GitHub outage", async () => {
+      const test = await fixture();
+      const { manifestDigest } = await stageLocal(test, await localSession(test));
+      const { advance } = await carriedWorkflow(test, manifestDigest);
+      const commit = test.context.service.commitShard.bind(test.context.service);
+      vi.spyOn(test.context.service, "commitShard").mockImplementationOnce(async (input) => {
+        const result = await commit(input);
+        advance();
+        return result;
+      });
+      const { github } = test.context.configuration;
+      const answer = github.fetch;
+      if (!answer) throw new Error("Expected the GitHub fixture.");
+      // GitHub cannot list the jobs of the attempt that carries the visual jobs.
+      const fetch = vi.spyOn(github, "fetch").mockImplementation(async (input, init) => {
+        const url = new URL(input instanceof Request ? input.url : input);
+        if (url.pathname.endsWith("/attempts/2/jobs")) {
+          return new Response("Server Error", { status: 502 });
+        }
+        return answer(input, init);
+      });
+      // The fifth failure of another kind delays the next try by an hour.
+      for (let pass = 0; pass < 7; pass += 1) {
+        const result = await reconcileStagedWorkflows(test.context, 1);
+        expect(result).toMatchObject({
+          checked: 1,
+          progressed: 0,
+          errors: [{ runId: test.runId, code: "github_unavailable" }],
+        });
+      }
+      expect((await test.context.service.run(test.runId)).state).toBe("uploading");
+      const alerts = () =>
+        database
+          .prepare(
+            "SELECT code,resolved_at FROM operations_events WHERE kind='staged-reconciliation' AND subject_id=?",
+          )
+          .bind(`${test.manifest.run.workflowRunId}:1`)
+          .all();
+      expect((await alerts()).results).toEqual([{ code: "github-unavailable", resolved_at: null }]);
+      fetch.mockRestore();
+      expect(await reconcileStagedWorkflows(test.context, 1)).toEqual({
+        checked: 1,
+        progressed: 1,
+        errors: [],
+      });
+      expect((await test.context.service.run(test.runId)).sealed_at).not.toBeNull();
+      expect((await alerts()).results).toEqual([
+        { code: "github-unavailable", resolved_at: expect.any(Number) },
+      ]);
+    });
+
+    describe("a later attempt that ran a required visual job again", () => {
+      const replacedWorkflow = async (test: Fixture, manifestDigest: string) => {
+        const { base, wrappers, advance } = await carriedWorkflow(test, manifestDigest);
+        const submit = wrappers.find((job) => job.name === "App / Visual Submit");
+        if (!submit) throw new Error("Missing Submit job.");
+        submit.conclusion = "failure";
+        const finish = (status: string) => {
+          advance();
+          test.githubResponses.set(base, { ...object(test.githubResponses.get(base)), status });
+        };
+        return { finish };
+      };
+      const check = (test: Fixture) =>
+        database
+          .prepare(
+            "SELECT state,status_state FROM pre_run_checks WHERE workflow_run_id=? AND workflow_attempt=1",
+          )
+          .bind(test.manifest.run.workflowRunId)
+          .first();
+
+      it("fails the run of the signed attempt", async () => {
+        const test = await fixture();
+        const { manifestDigest } = await stageLocal(test, await localSession(test));
+        const { finish } = await replacedWorkflow(test, manifestDigest);
+        const commit = test.context.service.commitShard.bind(test.context.service);
+        vi.spyOn(test.context.service, "commitShard").mockImplementationOnce(async (input) => {
+          const result = await commit(input);
+          finish("completed");
+          return result;
+        });
+        expect((await reconcileStagedWorkflows(test.context, 1)).errors).toEqual([
+          { runId: test.runId, code: "incomplete" },
+        ]);
+        expect((await test.context.service.run(test.runId)).state).toBe("failed");
+        expect((await runStatus(test.context, test.runId)).state).toBe("failed");
+        expect((await reconcileStagedWorkflows(test.context, 1)).checked).toBe(0);
+      });
+
+      it("fails the check when the signed attempt has no run yet", async () => {
+        const test = await fixture();
+        const { manifestDigest } = await stageLocal(test, await localSession(test));
+        const { finish } = await replacedWorkflow(test, manifestDigest);
+        finish("completed");
+        expect((await reconcileStagedWorkflows(test.context, 1)).errors).toEqual([
+          { runId: test.runId, code: "incomplete" },
+        ]);
+        expect(await check(test)).toEqual({ state: "failed", status_state: "failure" });
+        expect((await reconcileStagedWorkflows(test.context, 1)).checked).toBe(0);
+      });
+
+      it("posts the failed status again when GitHub refuses it once", async () => {
+        const test = await fixture();
+        const { manifestDigest } = await stageLocal(test, await localSession(test));
+        const { finish } = await replacedWorkflow(test, manifestDigest);
+        finish("completed");
+        const { github } = test.context.configuration;
+        const answer = github.fetch;
+        if (!answer) throw new Error("Expected the GitHub fixture.");
+        const posted: unknown[] = [];
+        vi.spyOn(github, "fetch").mockImplementation(async (input, init) => {
+          const url = new URL(input instanceof Request ? input.url : input);
+          if (url.pathname.includes("/statuses/") && init?.method === "POST") {
+            posted.push(JSON.parse(String(init.body)));
+            if (posted.length === 1) return new Response("Server Error", { status: 502 });
+          }
+          return answer(input, init);
+        });
+        await reconcileStagedWorkflows(test.context, 1);
+        expect(await check(test)).toEqual({ state: "active", status_state: null });
+        await reconcileStagedWorkflows(test.context, 1);
+        expect(await check(test)).toEqual({ state: "failed", status_state: "failure" });
+        expect(posted).toHaveLength(2);
+        expect(posted[1]).toMatchObject({
+          state: "failure",
+          description: "Visual capture did not complete. Rerun the failed jobs.",
+        });
+      });
+
+      it("keeps the check pending while the later attempt still runs", async () => {
+        const test = await fixture();
+        const { manifestDigest } = await stageLocal(test, await localSession(test));
+        const { finish } = await replacedWorkflow(test, manifestDigest);
+        finish("in_progress");
+        expect((await reconcileStagedWorkflows(test.context, 1)).errors).toEqual([
+          { runId: test.runId, code: "incomplete" },
+        ]);
+        expect(await check(test)).toMatchObject({ state: "active" });
+        finish("completed");
+        await reconcileStagedWorkflows(test.context, 1);
+        expect(await check(test)).toEqual({ state: "failed", status_state: "failure" });
+      });
+    });
 
     it("recovers an interrupted inventory commit through the delayed retry after unrelated work reruns", async () => {
       const test = await fixture();

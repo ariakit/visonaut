@@ -155,6 +155,27 @@ async function settleAppLifecycle(
   ]);
 }
 
+/**
+ * The end of a later attempt decides if an earlier submitted attempt can still
+ * complete. Checks during the later attempt can delay the next one by an hour.
+ */
+async function wakeEarlierAttempts(context: ApiContext, runId: string, attempt: number) {
+  const waiting = await context.database
+    .prepare(
+      `UPDATE ingest_staged_runs SET reconcile_failures=0
+        WHERE repository_id=? AND workflow_run_id=? AND workflow_attempt<?
+          AND submitted_at IS NOT NULL AND retention_state='live'
+          AND NOT EXISTS (SELECT 1 FROM visonaut_runs run WHERE run.id=ingest_staged_runs.id
+            AND (run.active=0 OR run.state!='uploading'))
+        RETURNING id`,
+    )
+    .bind(context.configuration.github.repositoryId, runId, attempt)
+    .all<{ id: string }>();
+  if (waiting.results.length) {
+    await context.operations.send({ kind: "ingest" });
+  }
+}
+
 export async function processWebhook(context: ApiContext, webhook: VerifiedWebhook) {
   await assertConfiguredProject(context);
   const lifecycle = assertWebhookScope(context, webhook);
@@ -267,6 +288,9 @@ export async function processWebhook(context: ApiContext, webhook: VerifiedWebho
       historical = (await settlePreRunWorkflow(context, github, webhook)) === "historical";
     }
     if (!historical) {
+      if (context.configuration.workflowOwned && workflow.status === "completed") {
+        await wakeEarlierAttempts(context, runId, attempt);
+      }
       if (
         context.configuration.workflowOwned &&
         workflow.status === "completed" &&

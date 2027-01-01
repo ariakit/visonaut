@@ -1,3 +1,4 @@
+import { maximumWorkflowJobs, workflowJobsPerPage } from "@visonaut/protocol";
 import { type GitHubClient, type VerifiedRun } from "@visonaut/security";
 import { IncompleteError } from "@visonaut/service";
 import { object } from "./input.js";
@@ -54,31 +55,27 @@ export async function workflowAttempt(
   return metadata;
 }
 
-/** Enumerate the complete current job list, including carried successes. */
-export async function completeWorkflowJobs(
-  github: GitHubClient,
-  externalRunId: string,
-  attempt?: number,
-) {
+const maximumJobListReads = 3;
+
+/** Read all pages one time. Returns null when the list changes between two pages. */
+async function readWorkflowJobs(github: GitHubClient, path: string) {
   const jobs: Record<string, unknown>[] = [];
   const ids = new Set<string>();
-  const suffix = attempt === undefined ? "jobs?filter=latest&" : `attempts/${attempt}/jobs?`;
+  const maximumPages = Math.ceil(maximumWorkflowJobs / workflowJobsPerPage);
   let total: number | undefined;
-  for (let page = 1; page <= 20; page += 1) {
+  for (let page = 1; page <= maximumPages; page += 1) {
     const response = object(
-      await github.request(
-        `/repos/${github.repository}/actions/runs/${externalRunId}/${suffix}per_page=100&page=${page}`,
-      ),
+      await github.request(`${path}per_page=${workflowJobsPerPage}&page=${page}`),
     );
     if (
       !Number.isSafeInteger(response.total_count) ||
       Number(response.total_count) < 0 ||
-      Number(response.total_count) > 2000 ||
-      !Array.isArray(response.jobs) ||
-      (total !== undefined && total !== response.total_count)
+      Number(response.total_count) > maximumWorkflowJobs ||
+      !Array.isArray(response.jobs)
     ) {
       throw new IncompleteError("The complete GitHub job count is unavailable.");
     }
+    if (total !== undefined && total !== response.total_count) return null;
     total = Number(response.total_count);
     for (const value of response.jobs) {
       const job = object(value);
@@ -89,11 +86,27 @@ export async function completeWorkflowJobs(
       jobs.push(job);
     }
     if (jobs.length === total) return jobs;
-    if (response.jobs.length !== 100 || jobs.length > total) {
+    if (response.jobs.length !== workflowJobsPerPage || jobs.length > total) {
       throw new IncompleteError("The GitHub job list is incomplete.");
     }
   }
   throw new IncompleteError("The GitHub job list exceeded its limit.");
+}
+
+/** Enumerate the complete current job list, including carried successes. */
+export async function completeWorkflowJobs(
+  github: GitHubClient,
+  externalRunId: string,
+  attempt?: number,
+) {
+  const suffix = attempt === undefined ? "jobs?filter=latest&" : `attempts/${attempt}/jobs?`;
+  const path = `/repos/${github.repository}/actions/runs/${externalRunId}/${suffix}`;
+  // GitHub adds jobs to an attempt while it runs, also between two pages.
+  for (let read = 1; read <= maximumJobListReads; read += 1) {
+    const jobs = await readWorkflowJobs(github, path);
+    if (jobs) return jobs;
+  }
+  throw new IncompleteError("The complete GitHub job count is unavailable.");
 }
 
 function execution(job: Record<string, unknown>) {

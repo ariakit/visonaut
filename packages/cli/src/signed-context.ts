@@ -2,6 +2,7 @@ import { appendFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { CapturePagesReceipt } from "@visonaut/protocol";
 import { CliError, record } from "./errors.js";
+import { githubReader } from "./github-api.js";
 import { githubToken } from "./http.js";
 import { writeSubmission } from "./submission.js";
 import type { Submission } from "./submission.js";
@@ -26,39 +27,13 @@ export async function bindSubmission(
   ) {
     throw new CliError("Submit did not use this commit's visual workflow.", 4);
   }
-  const matches: Record<string, unknown>[] = [];
-  for (let page = 1; page <= 20; page++) {
-    const response = await fetch(
-      `https://api.github.com/repos/${pending.run.repository}/actions/runs/${pending.run.workflowRunId}/attempts/${environment.GITHUB_RUN_ATTEMPT}/jobs?per_page=100&page=${page}`,
-      {
-        headers: {
-          Authorization: `Bearer ${environment.GH_TOKEN}`,
-          Accept: "application/vnd.github+json",
-          "X-GitHub-Api-Version": "2026-03-10",
-        },
-        redirect: "error",
-      },
-    );
-    if (!response.ok) {
-      throw new CliError("The signed Submit job is unavailable.");
-    }
-    const body: unknown = await response.json();
-    if (!record(body) || !Array.isArray(body.jobs)) {
-      throw new CliError("The signed Submit job list is invalid.");
-    }
-    for (const job of body.jobs) {
-      if (
-        record(job) &&
-        job.check_run_url ===
-          `https://api.github.com/repos/${pending.run.repository}/check-runs/${claims.check_run_id}`
-      ) {
-        matches.push(job);
-      }
-    }
-    if (body.jobs.length < 100) {
-      break;
-    }
-  }
+  const { repository, workflowRunId } = pending.run;
+  const github = githubReader({ repository, token: environment.GH_TOKEN ?? "" });
+  const jobs = await github.jobs(
+    `/actions/runs/${workflowRunId}/attempts/${environment.GITHUB_RUN_ATTEMPT}/jobs`,
+  );
+  const checkRunUrl = `${github.root}/check-runs/${claims.check_run_id}`;
+  const matches = jobs.filter((job) => job.check_run_url === checkRunUrl);
   const job = matches[0];
   if (
     matches.length !== 1 ||

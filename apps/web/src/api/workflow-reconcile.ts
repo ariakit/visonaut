@@ -185,6 +185,12 @@ const bundleSql = `
     ON manifest.run_id = bundle.run_id AND manifest.job_id = bundle.job_id
 `;
 
+/**
+ * A later attempt ran a required visual job again and ended, so no later check
+ * can prove the signed attempt again. Only a new signed Submit can.
+ */
+export class ReplacedAttemptError extends IncompleteError {}
+
 /** A later attempt may retain the signed visual jobs while rerunning unrelated work. */
 export async function verifiedWorkflowContinuation(
   context: ApiContext,
@@ -224,6 +230,15 @@ export async function verifiedWorkflowContinuation(
   const carried = (
     await completeWorkflowJobs(github, submit.workflowRunId, Number(current.run_attempt))
   ).filter(required);
+  // A later attempt that still runs can sign its own Submit.
+  if (
+    current.status === "completed" &&
+    carried.some(
+      (job) => job.conclusion !== "success" || jobExecutedInAttempt(job, current.run_started_at),
+    )
+  ) {
+    throw new ReplacedAttemptError("A later workflow attempt ran a required visual job again.");
+  }
   if (
     !original.some((job) => job.name === "Plan") ||
     !original.some((job) => job.name === configuration.submitJobName) ||

@@ -1,4 +1,5 @@
 import {
+  createGitHubClient,
   numericId,
   SecurityError,
   type GitHubClient,
@@ -105,6 +106,46 @@ async function retireBoundHistoricalCheck(
     throw new SecurityError("check_pending", 503, "The historical check did not close.");
   }
   return true;
+}
+
+interface FailAttemptCheckParams {
+  context: ApiContext;
+  github: GitHubClient;
+  row: PreRunCheck;
+  output: { title: string; summary: string };
+}
+
+/**
+ * Fail the check of an attempt that has no run. The status comes before the
+ * closed row, because no later pass sends the status of a closed row.
+ */
+async function failAttemptCheck({ context, github, row, output }: FailAttemptCheckParams) {
+  await completePreRunResult({ context, github, row, conclusion: "failure", output });
+  await context.database
+    .prepare(
+      "UPDATE pre_run_checks SET state='failed',updated_at=? WHERE external_id=? AND state='active' AND check_id=?",
+    )
+    .bind(Date.now(), row.external_id, row.check_id)
+    .run();
+}
+
+/** Fail the check of a signed attempt that a later attempt replaced before its run existed. */
+export async function failReplacedAttemptCheck(
+  context: ApiContext,
+  identity: { workflowRunId: string; workflowAttempt: number },
+  summary: string,
+) {
+  const row = await attemptCheck(context, identity.workflowRunId, identity.workflowAttempt);
+  if (row?.state !== "active") return;
+  if (!row.check_id) return;
+  const github = await createGitHubClient(context.configuration.github);
+  await failAttemptCheck({
+    context,
+    github,
+    row,
+    // A status shows only its title, so the title names the next step.
+    output: { title: "Visual capture did not complete. Rerun the failed jobs.", summary },
+  });
 }
 
 async function historicalMainStageCanMaterialize(context: ApiContext, row: PreRunCheck) {
@@ -1200,17 +1241,10 @@ export async function settlePreRunWorkflow(
         : run.conclusion === "success"
           ? "The capture workflow finished without a signed Visonaut submit job."
           : `The capture workflow ended with ${String(run.conclusion)}.`;
-  await completePreRunResult({
+  await failAttemptCheck({
     context,
     github,
     row,
-    conclusion: "failure",
     output: { title: "Visual capture did not complete", summary: reason },
   });
-  await context.database
-    .prepare(
-      "UPDATE pre_run_checks SET state='failed',updated_at=? WHERE external_id=? AND state='active' AND check_id=?",
-    )
-    .bind(Date.now(), row.external_id, row.check_id)
-    .run();
 }

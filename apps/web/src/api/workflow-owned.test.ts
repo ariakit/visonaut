@@ -1372,7 +1372,7 @@ describe("workflow-owned upload staging", () => {
     test.githubResponses.set("/repos/ariakit/ariakit/git/ref/heads/main", {
       object: { sha: test.manifest.run.testedSha },
     });
-    test.githubResponses.set(`${base}/attempts/1/jobs?per_page=100&page=1`, {
+    test.githubResponses.set(`${base}/attempts/1/jobs?per_page=30&page=1`, {
       total_count: 2,
       jobs: [
         job(test.jobId, `App / Visual Capture (${test.shardKey})`),
@@ -1492,7 +1492,7 @@ describe("workflow-owned upload staging", () => {
       const nextRun = { ...run, run_attempt: 2 };
       test.githubResponses.set(base, nextRun);
       test.githubResponses.set(`${base}/attempts/2`, nextRun);
-      test.githubResponses.set(`${base}/attempts/2/jobs?per_page=100&page=1`, {
+      test.githubResponses.set(`${base}/attempts/2/jobs?per_page=30&page=1`, {
         total_count: 1,
         jobs: [{ ...job(submitJobId, workflowOwned.submitJobName), run_attempt: 2 }],
       });
@@ -1650,7 +1650,7 @@ describe("workflow-owned upload staging", () => {
       id: github.capture.id + 100,
       name: "App / Visual Capture (another-opaque-key)",
     };
-    test.githubResponses.set(`${github.base}/attempts/1/jobs?per_page=100&page=1`, {
+    test.githubResponses.set(`${github.base}/attempts/1/jobs?per_page=30&page=1`, {
       total_count: 3,
       jobs: [github.capture, missing, github.submit],
     });
@@ -1663,7 +1663,7 @@ describe("workflow-owned upload staging", () => {
     const test = await fixture();
     const { manifestDigest } = await stage(test);
     const github = await terminalGitHub(test, manifestDigest);
-    test.githubResponses.set(`${github.base}/attempts/1/jobs?per_page=100&page=1`, {
+    test.githubResponses.set(`${github.base}/attempts/1/jobs?per_page=30&page=1`, {
       total_count: 1,
       jobs: [github.submit],
     });
@@ -1688,14 +1688,14 @@ describe("workflow-owned upload staging", () => {
     test.githubResponses.set(jobs.base, completed);
     test.githubResponses.set(`${jobs.base}/attempts/1`, completed);
     expect((await reconcileWorkflowJobSet(test.context, test.runId)).bundles).toHaveLength(1);
-    test.githubResponses.set(`${jobs.base}/attempts/1/jobs?per_page=100&page=1`, {
+    test.githubResponses.set(`${jobs.base}/attempts/1/jobs?per_page=30&page=1`, {
       total_count: 2,
       jobs: [jobs.capture, { ...jobs.submit, name: "Visonaut / untrusted-submit" }],
     });
     await expect(reconcileWorkflowJobSet(test.context, test.runId)).rejects.toThrow(
       "unique trusted submit job",
     );
-    test.githubResponses.set(`${jobs.base}/attempts/1/jobs?per_page=100&page=1`, {
+    test.githubResponses.set(`${jobs.base}/attempts/1/jobs?per_page=30&page=1`, {
       total_count: 2,
       jobs: [
         jobs.capture,
@@ -1709,7 +1709,7 @@ describe("workflow-owned upload staging", () => {
     await expect(reconcileWorkflowJobSet(test.context, test.runId)).rejects.toThrow(
       "successful trusted job",
     );
-    test.githubResponses.set(`${jobs.base}/attempts/1/jobs?per_page=100&page=1`, {
+    test.githubResponses.set(`${jobs.base}/attempts/1/jobs?per_page=30&page=1`, {
       total_count: 2,
       jobs: [{ ...jobs.capture, conclusion: "failure" }, jobs.submit],
     });
@@ -1733,7 +1733,7 @@ describe("workflow-owned upload staging", () => {
     };
     test.githubResponses.set(jobs.base, inProgress);
     test.githubResponses.set(`${jobs.base}/attempts/1`, inProgress);
-    test.githubResponses.set(`${jobs.base}/attempts/1/jobs?per_page=100&page=1`, {
+    test.githubResponses.set(`${jobs.base}/attempts/1/jobs?per_page=30&page=1`, {
       total_count: 3,
       jobs: [
         jobs.capture,
@@ -3020,7 +3020,7 @@ describe("a Submit that the signed identity alone proves", () => {
     };
     test.githubResponses.set(base, run);
     test.githubResponses.set(`${base}/attempts/1`, run);
-    test.githubResponses.set(`${base}/attempts/1/jobs?per_page=100&page=1`, {
+    test.githubResponses.set(`${base}/attempts/1/jobs?per_page=30&page=1`, {
       total_count: 1,
       jobs: [
         {
@@ -3422,7 +3422,7 @@ describe("a Submit that the signed identity alone proves", () => {
     const { workflowRunId, testedSha } = test.manifest.run;
     const { token } = await submitJob({ test });
     const base = `/repos/ariakit/ariakit/actions/runs/${workflowRunId}`;
-    const jobsPath = `${base}/attempts/1/jobs?per_page=100&page=1`;
+    const jobsPath = `${base}/attempts/1/jobs?per_page=30&page=1`;
     const { jobs } = object(test.githubResponses.get(jobsPath));
     if (!Array.isArray(jobs)) throw new Error("Expected the jobs of the attempt.");
     const plan = {

@@ -138,6 +138,10 @@ export const alertTexts: Record<AlertKind, AlertKindText> = {
         action:
           "This workflow attempt expired before its capture was complete. Run the workflow again if the capture is still necessary. The alert closes when retention deletes the staged images of the attempt, which is normally in the pass that expires it, or when a newer run of the same pull request or branch is complete.",
       },
+      "github-unavailable": {
+        action:
+          "GitHub did not answer several checks of this workflow run. Check GitHub availability. The service tries again in each pass.",
+      },
     },
   },
   "staged-retention": {
