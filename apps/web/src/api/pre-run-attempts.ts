@@ -497,6 +497,21 @@ async function retireUnboundTerminalPullRequestAttempt(
   );
 }
 
+/** A recorded candidate that has no check, no claim, no binding, and no Plan. */
+function isUncreatedCandidate(row: PreRunCheck) {
+  return (
+    row.state === "pending" &&
+    row.check_id === null &&
+    row.request_started === 0 &&
+    row.lease_until === null &&
+    row.workflow_run_id === null &&
+    row.workflow_attempt === null &&
+    row.plan_visual_required === null &&
+    row.plan_reported_at === null &&
+    row.plan_job_id === null
+  );
+}
+
 async function uncreatedGonePullRequestAttemptIsHistorical(
   context: ApiContext,
   github: GitHubClient,
@@ -522,21 +537,9 @@ async function uncreatedGonePullRequestAttemptIsHistorical(
   if (!number || !Number.isSafeInteger(number) || number < 1) return false;
   const ref = `refs/pull/${number}/merge`;
   for (const row of rows.results) {
-    if (
-      row.pull_request_number !== number ||
-      row.ref !== ref ||
-      row.state !== "pending" ||
-      row.check_id !== null ||
-      row.request_started !== 0 ||
-      row.lease_until !== null ||
-      row.workflow_run_id !== null ||
-      row.workflow_attempt !== null ||
-      row.plan_visual_required !== null ||
-      row.plan_reported_at !== null ||
-      row.plan_job_id !== null
-    ) {
-      return false;
-    }
+    if (row.pull_request_number !== number) return false;
+    if (row.ref !== ref) return false;
+    if (!isUncreatedCandidate(row)) return false;
   }
   if (run.pull_requests.length === 1) {
     const association = object(run.pull_requests[0]);
@@ -628,16 +631,27 @@ async function ownsWorkflowAttempt(
   return owned !== null;
 }
 
+interface UnboundCheckedCandidatesParams {
+  context: ApiContext;
+  github: GitHubClient;
+  sourceSha: string;
+  runId: string;
+}
+
 /**
- * The candidates of a pull request head when each one has a created check that
- * no workflow attempt owns. GitHub lists the current pull request of a branch
- * in `pull_requests`, so the rows, not the run, name the pull request.
+ * The candidates of a pull request head that have a created check and no
+ * workflow attempt. The list can be empty: a check of another run, and a
+ * candidate with no check, leave nothing to close for this run. The result is
+ * null when a candidate can still get work, or belongs to another pull request.
+ * GitHub lists the current pull request of a branch in `pull_requests`, so the
+ * rows, not the run, name the pull request.
  */
-async function unboundCheckedCandidates(
-  context: ApiContext,
-  github: GitHubClient,
-  sourceSha: string,
-) {
+async function unboundCheckedCandidates({
+  context,
+  github,
+  sourceSha,
+  runId,
+}: UnboundCheckedCandidatesParams) {
   const rows = await context.database
     .prepare(
       `SELECT * FROM pre_run_checks WHERE repository_id=? AND kind='pull_request'
@@ -649,10 +663,13 @@ async function unboundCheckedCandidates(
   if (!number) return null;
   const candidates: Array<PreRunCheck & { check_id: string }> = [];
   for (const row of rows.results) {
-    const checkId = row.check_id;
-    if (!checkId) return null;
     if (row.pull_request_number !== number) return null;
     if (row.ref !== `refs/pull/${number}/merge`) return null;
+    // The deliveries of the other run settle its own check.
+    if (row.workflow_run_id !== null && row.workflow_run_id !== runId) continue;
+    if (isUncreatedCandidate(row)) continue;
+    const checkId = row.check_id;
+    if (!checkId) return null;
     if (row.workflow_run_id !== null || row.workflow_attempt !== null) return null;
     if (row.lease_until !== null) return null;
     if (!["active", "failed"].includes(row.state)) return null;
@@ -665,7 +682,8 @@ async function unboundCheckedCandidates(
  * A push to a pull request can leave an active row that no workflow attempt
  * bound, with its status in progress. When the pull request is closed, or has
  * another head or target, the completed delivery fails the status, and each
- * delivery of the run ends.
+ * delivery of the run ends. A run that ended before it bound a check also ends
+ * here when another run owns the check of the same head.
  */
 async function retireStaleUnboundPullRequestCheck({
   context,
@@ -683,9 +701,10 @@ async function retireStaleUnboundPullRequestCheck({
   }
   const runId = numericId(run.id);
   if (await ownsWorkflowAttempt(context, github, runId, attempt)) return false;
-  const stale = await unboundCheckedCandidates(context, github, sourceSha);
-  if (!stale) return false;
-  const pull = object(await github.request(`/repos/${github.repository}/pulls/${stale.number}`));
+  const readCandidates = () => unboundCheckedCandidates({ context, github, sourceSha, runId });
+  const recorded = await readCandidates();
+  if (!recorded) return false;
+  const pull = object(await github.request(`/repos/${github.repository}/pulls/${recorded.number}`));
   const head = object(pull.head);
   const base = object(pull.base);
   if (
@@ -698,8 +717,11 @@ async function retireStaleUnboundPullRequestCheck({
     if (pull.state !== "open") return false;
     if (head.sha === sourceSha && base.ref === "main") return false;
   }
-  // Signed work can acquire ownership while the pull request is read.
+  // Signed work can acquire ownership while the pull request is read, and a
+  // candidate can get a check.
   if (await ownsWorkflowAttempt(context, github, runId, attempt)) return false;
+  const stale = await readCandidates();
+  if (stale?.number !== recorded.number) return false;
   for (const row of stale.candidates) {
     const check = await preRunResult(context, row);
     if (action !== "completed") {
