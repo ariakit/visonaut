@@ -2,13 +2,20 @@ import { constants } from "node:fs";
 import { mkdir, open, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { crc32, inflateRawSync } from "node:zlib";
-import { CliError } from "./errors.js";
+import {
+  CAPTURE_JOB_MAX_BYTES,
+  CAPTURE_JOB_MAX_IMAGES,
+  CAPTURE_MANIFEST_MAX_BYTES,
+} from "@visonaut/protocol";
+import { CliError, limitError } from "./errors.js";
 
-const maximumArchiveBytes = 1024 * 1024 * 1024;
-const maximumEntries = 5000;
+// The images, their directory entry, and the three metadata files.
+const maximumEntries = CAPTURE_JOB_MAX_IMAGES + 4;
 const maximumDirectoryBytes = 4 * 1024 * 1024;
 const maximumMetadataBytes = 8 * 1024 * 1024;
 const maximumImageBytes = 20 * 1024 * 1024;
+// Compression can make a file that is already dense a little larger.
+const maximumCompressionOverhead = 65536;
 
 interface Entry {
   name: string;
@@ -21,14 +28,35 @@ interface Entry {
 }
 
 function invalid(): never {
-  throw new CliError("The capture archive is malformed or exceeds its extraction limits.", 4);
+  throw new CliError("The capture archive is malformed.", 4);
+}
+
+function unavailable(): never {
+  throw new CliError("The capture archive cannot be downloaded.", 4);
+}
+
+function assertBytes(subject: string, value: number, limit: number) {
+  if (value > limit) {
+    throw limitError({ subject, value, limit, unit: "bytes" });
+  }
+}
+
+function getMaximumBytes(name: string) {
+  if (name.startsWith("images/")) {
+    return maximumImageBytes;
+  }
+  if (name === "manifest.json") {
+    return CAPTURE_MANIFEST_MAX_BYTES;
+  }
+  return maximumMetadataBytes;
 }
 
 /** Preflight every path and expansion bound before extracting any candidate file. */
 export async function extractCaptureArchive(archive: string, directory: string) {
   await using file = await open(archive, constants.O_RDONLY | constants.O_NOFOLLOW);
   const details = await file.stat();
-  if (!details.isFile() || details.size < 22 || details.size > maximumArchiveBytes) invalid();
+  if (!details.isFile() || details.size < 22) invalid();
+  assertBytes("The capture archive has", details.size, CAPTURE_JOB_MAX_BYTES);
   const read = async (offset: number, length: number) => {
     if (offset < 0 || length < 0 || offset + length > details.size) invalid();
     const bytes = Buffer.alloc(length);
@@ -58,12 +86,19 @@ export async function extractCaptureArchive(archive: string, directory: string) 
   const directoryOffset = tail.readUInt32LE(end + 16);
   if (
     count < 1 ||
-    count > maximumEntries ||
     tail.readUInt16LE(end + 8) !== count ||
-    directorySize > maximumDirectoryBytes ||
     directoryOffset + directorySize !== tailOffset + end
   )
     invalid();
+  if (count > maximumEntries) {
+    throw limitError({
+      subject: "The capture archive has",
+      value: count,
+      limit: maximumEntries,
+      unit: "files",
+    });
+  }
+  assertBytes("The file list of the capture archive has", directorySize, maximumDirectoryBytes);
   const central = await read(directoryOffset, directorySize);
   const entries: Entry[] = [];
   const names = new Set<string>();
@@ -97,7 +132,6 @@ export async function extractCaptureArchive(archive: string, directory: string) 
     )
       invalid();
     names.add(name);
-    const maximum = name.startsWith("images/") ? maximumImageBytes : maximumMetadataBytes;
     if (
       isDirectory
         ? name !== "images/" || size !== 0 || encoded !== 0
@@ -106,10 +140,13 @@ export async function extractCaptureArchive(archive: string, directory: string) 
     )
       invalid();
     if ((mode & 0xf000) !== 0 && (mode & 0xf000) !== (isDirectory ? 0x4000 : 0x8000)) invalid();
-    if (size > maximum || encoded > maximumImageBytes + 65536 || (!isDirectory && size === 0))
-      invalid();
+    if (!isDirectory && size === 0) invalid();
+    // The name is one of the known names here, so it is safe to print.
+    const maximum = getMaximumBytes(name);
+    assertBytes(`${name} has`, size, maximum);
+    if (encoded > maximum + maximumCompressionOverhead) invalid();
     expanded += size;
-    if (expanded > maximumArchiveBytes) invalid();
+    assertBytes("The extracted capture archive has at least", expanded, CAPTURE_JOB_MAX_BYTES);
     entries.push({
       name,
       flags,
@@ -191,18 +228,18 @@ export async function downloadCaptureArchive(input: {
     });
     if (response.status === 302) {
       const location = response.headers.get("location");
-      if (!location || new URL(location).protocol !== "https:") invalid();
+      if (!location || new URL(location).protocol !== "https:") unavailable();
       response = await input.fetchImpl(location, {
         redirect: "error",
         signal: AbortSignal.timeout(120_000),
       });
     }
-    if (
-      !response.ok ||
-      !response.body ||
-      Number(response.headers.get("content-length")) > maximumArchiveBytes
-    )
-      invalid();
+    if (!response.ok || !response.body) unavailable();
+    assertBytes(
+      "The capture archive has",
+      Number(response.headers.get("content-length")),
+      CAPTURE_JOB_MAX_BYTES,
+    );
     await using output = await open(
       archive,
       constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
@@ -211,7 +248,7 @@ export async function downloadCaptureArchive(input: {
     let length = 0;
     for await (const chunk of response.body) {
       length += chunk.byteLength;
-      if (length > maximumArchiveBytes) invalid();
+      assertBytes("The capture archive has at least", length, CAPTURE_JOB_MAX_BYTES);
       await output.writeFile(chunk);
     }
     await extractCaptureArchive(archive, input.directory);

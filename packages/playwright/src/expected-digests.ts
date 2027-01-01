@@ -1,12 +1,10 @@
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import path from "node:path";
-import { identityKey, parseManifest } from "@visonaut/protocol";
+import { CAPTURE_MANIFEST_MAX_BYTES, identityKey, parseManifest } from "@visonaut/protocol";
 
 /** Names the directory of an earlier capture bundle, which has its `manifest.json`. */
 export const PREVIOUS_CAPTURE_VARIABLE = "VISONAUT_PREVIOUS_CAPTURE";
-// The same limit as the CLI read of a capture manifest.
-const MAXIMUM_MANIFEST_BYTES = 8 * 1024 * 1024;
 const loads = new Map<string, Promise<ReadonlyMap<string, string>>>();
 
 async function readManifest(file: string) {
@@ -16,9 +14,9 @@ async function readManifest(file: string) {
     constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
   );
   const details = await handle.stat();
-  if (!details.isFile() || details.size === 0 || details.size > MAXIMUM_MANIFEST_BYTES) {
+  if (!details.isFile() || details.size === 0 || details.size > CAPTURE_MANIFEST_MAX_BYTES) {
     throw new Error(
-      `The manifest is empty, is not a regular file, or is larger than ${MAXIMUM_MANIFEST_BYTES} bytes`,
+      `The manifest is empty, is not a regular file, or is larger than ${CAPTURE_MANIFEST_MAX_BYTES} bytes`,
     );
   }
   const bytes = Buffer.alloc(details.size + 1);

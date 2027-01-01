@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { PNG } from "pngjs";
 import { imageLimits } from "@visonaut/compare";
 import { parseManifest } from "@visonaut/protocol";
-import { submitBounds } from "../src/submit-bounds.js";
+import { assertCaptureJobBounds, submitBounds } from "../src/submit-bounds.js";
 
 const require = createRequire(import.meta.url);
 const packageDirectory = fileURLToPath(new URL("..", import.meta.url));
@@ -287,6 +287,32 @@ describe("Submit bounds at capture", () => {
       maxPixels: imageLimits.maxPixels,
       maxDimension: imageLimits.maxDimension,
     });
+  });
+
+  it("accepts a capture job at the limits and names each limit that it passes", () => {
+    const limits = {
+      manifestBytes: 64 * 1024 * 1024,
+      images: 20_000,
+      imageBytes: 1024 * 1024 * 1024,
+      imageFileBytes: 960 * 1024 * 1024,
+    };
+    expect(() => assertCaptureJobBounds(limits)).not.toThrow();
+    expect(() => assertCaptureJobBounds({ ...limits, images: limits.images + 1 })).toThrow(
+      "The capture job has 20,001 images. The limit is 20,000.",
+    );
+    expect(() => assertCaptureJobBounds({ ...limits, imageBytes: limits.imageBytes + 1 })).toThrow(
+      "The images of the capture job have 1,073,741,825 bytes. The limit is 1,073,741,824 bytes.",
+    );
+    expect(() =>
+      assertCaptureJobBounds({ ...limits, manifestBytes: limits.manifestBytes + 1 }),
+    ).toThrow(
+      "The manifest of the capture job has 67,108,865 bytes. The limit is 67,108,864 bytes.",
+    );
+    expect(() =>
+      assertCaptureJobBounds({ ...limits, imageFileBytes: limits.imageFileBytes + 1 }),
+    ).toThrow(
+      "The files of the capture job have 1,073,741,825 bytes. The limit is 1,073,741,824 bytes.",
+    );
   });
 
   it.each(kinds)(

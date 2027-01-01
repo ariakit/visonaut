@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  CAPTURE_MANIFEST_MAX_BYTES,
   FIXED_DIGEST,
   canonicalJson,
   LOCAL_COMPARISON_MODE,
@@ -141,6 +142,31 @@ function first<T>(values: T[]): T {
 }
 
 describe("versioned manifests", () => {
+  it("accepts a capture job of 20,000 captures with a profile for each one", async () => {
+    const { manifest } = await fixture();
+    const { profile } = first(manifest.profiles);
+    const capture = first(manifest.captures);
+    manifest.profiles = [];
+    manifest.captures = [];
+    for (let index = 0; index < 20_000; index++) {
+      const captureOptions = { clip: { x: index, y: 0, width: 1, height: 1 } };
+      const clipped = { ...profile, captureOptions };
+      const digest = await digestJson(clipped);
+      manifest.profiles.push({ digest, profile: clipped });
+      manifest.captures.push({
+        ...capture,
+        itemKey: `dialog/open-${index}`,
+        profileDigest: digest,
+        ordinal: index,
+      });
+    }
+    const text = JSON.stringify(manifest);
+    expect(new TextEncoder().encode(text).byteLength).toBeLessThan(CAPTURE_MANIFEST_MAX_BYTES);
+    const parsed = parseManifest(JSON.parse(text));
+    await validateManifestProfiles(parsed);
+    expect(parsed.profiles).toHaveLength(20_000);
+  }, 30000);
+
   it.each([
     { threshold: 0.2, maxDiffPixels: 0 },
     { threshold: 0, maxDiffPixelRatio: 0.1 },

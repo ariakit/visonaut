@@ -1,7 +1,12 @@
 import { downloadCaptureArchive } from "./artifact-archive.js";
 import { join } from "node:path";
-import { captureJobNames, digestJson, type CaptureSource } from "@visonaut/protocol";
-import { CliError } from "./errors.js";
+import {
+  CAPTURE_JOB_MAX_BYTES,
+  captureJobNames,
+  digestJson,
+  type CaptureSource,
+} from "@visonaut/protocol";
+import { CliError, limitError } from "./errors.js";
 import { validateEnvironment } from "./environment.js";
 import { loadCapture, validateImages } from "./files.js";
 import { githubReader } from "./github-api.js";
@@ -178,13 +183,21 @@ export async function downloadCaptures({
       !artifact ||
       !Number.isSafeInteger(artifact.size_in_bytes) ||
       Number(artifact.size_in_bytes) < 1 ||
-      Number(artifact.size_in_bytes) > 1024 * 1024 * 1024 ||
       !Number.isSafeInteger(artifact.id) ||
       Number(artifact.id) < 1 ||
       !Number.isSafeInteger(original.id) ||
       Number(original.id) < 1
     ) {
       throw new CliError("A capture artifact expired or is missing. Rerun all visual jobs.", 4);
+    }
+    const artifactBytes = Number(artifact.size_in_bytes);
+    if (artifactBytes > CAPTURE_JOB_MAX_BYTES) {
+      throw limitError({
+        subject: `The capture artifact ${name} has`,
+        value: artifactBytes,
+        limit: CAPTURE_JOB_MAX_BYTES,
+        unit: "bytes",
+      });
     }
     const target = join(directory, shard);
     await (download

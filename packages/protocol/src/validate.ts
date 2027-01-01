@@ -277,7 +277,9 @@ function assertManifest(value: unknown): asserts value is Manifest {
     fail("A submitted shard must belong to this workflow attempt; inheritance is server-owned");
   }
   const profiles = field(value, "profiles");
-  list(profiles, "profiles", 1, 10_000);
+  // Each different clip rectangle has its own profile, so a manifest can have as
+  // many profiles as captures.
+  list(profiles, "profiles", 1);
   const profileDigests: string[] = [];
   const profilesByDigest = new Map<string, CaptureProfile>();
   for (const profile of profiles) {

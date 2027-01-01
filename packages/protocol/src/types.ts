@@ -175,6 +175,18 @@ export const CAPTURE_PAGE_ROWS = 2000;
 /** The largest canonical JSON text of one capture page, in UTF-8 bytes. */
 export const CAPTURE_PAGE_MAX_BYTES = 4 * 1024 * 1024;
 
+// The limits of the artifact of one capture job. One job can hold a whole run
+// of 20,000 captures, the limit of the service.
+/** The most image files of one capture job. */
+export const CAPTURE_JOB_MAX_IMAGES = 20_000;
+/** The largest artifact of one capture job, encoded and extracted. */
+export const CAPTURE_JOB_MAX_BYTES = 1024 * 1024 * 1024;
+/**
+ * The largest `manifest.json` of one capture job. A capture takes about 1.4 KB,
+ * or 2.1 KB in the indented text of earlier adapters.
+ */
+export const CAPTURE_MANIFEST_MAX_BYTES = 64 * 1024 * 1024;
+
 export interface CaptureRowImage {
   digest: string;
   bytes: number;

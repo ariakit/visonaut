@@ -20,6 +20,7 @@ import type {
 } from "@playwright/test/reporter";
 import { CAPTURE_CONTENT_TYPE, CAPTURE_STARTED_CONTENT_TYPE } from "./visual.js";
 import { discoverInventory, inventoryEntry } from "./discovery.js";
+import { assertCaptureJobBounds } from "./submit-bounds.js";
 
 export interface ReporterOptions {
   outputFile?: string;
@@ -142,6 +143,8 @@ export default class VisonautReporter implements Reporter {
       const captures: unknown[] = [];
       const profiles = new Map<string, unknown>();
       const images = new Set<string>();
+      let imageBytes = 0;
+      let imageFileBytes = 0;
       const directory = path.dirname(this.outputFile);
       await mkdir(path.join(directory, "images"), { recursive: true });
       for (const { test, identity } of this.collectedTests) {
@@ -227,7 +230,9 @@ export default class VisonautReporter implements Reporter {
           if (!images.has(imageDigest)) {
             await writeFile(path.join(directory, "images", `${imageDigest}.png`), bytes);
             images.add(imageDigest);
+            imageFileBytes += bytes.byteLength;
           }
+          imageBytes += bytes.byteLength;
           captures.push({
             ...capture,
             ordinal: captures.length,
@@ -251,13 +256,20 @@ export default class VisonautReporter implements Reporter {
         ...(this.discovery ? { discovery: this.discovery } : {}),
       });
       await validateManifestProfiles(manifest);
+      const manifestText = `${JSON.stringify(manifest)}\n`;
+      assertCaptureJobBounds({
+        manifestBytes: Buffer.byteLength(manifestText),
+        images: images.size,
+        imageBytes,
+        imageFileBytes,
+      });
       const temporary = `${this.outputFile}.${process.pid}.tmp`;
-      await writeFile(temporary, `${JSON.stringify(manifest, null, 2)}\n`);
+      await writeFile(temporary, manifestText);
       await rename(temporary, this.outputFile);
       if (manifest.discovery) {
         const receipt = await createDiscoveryReceipt(manifest);
         const temporaryReceipt = `${this.receiptFile}.${process.pid}.tmp`;
-        await writeFile(temporaryReceipt, `${JSON.stringify(receipt, null, 2)}\n`);
+        await writeFile(temporaryReceipt, `${JSON.stringify(receipt)}\n`);
         await rename(temporaryReceipt, this.receiptFile);
       }
       return undefined;
