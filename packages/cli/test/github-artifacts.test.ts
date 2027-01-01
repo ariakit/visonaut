@@ -1,8 +1,9 @@
 import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { digestJson } from "@visonaut/protocol";
-import { afterEach, expect, it } from "vitest";
+import { CAPTURE_JOB_MAX_BYTES, digestJson } from "@visonaut/protocol";
+import { afterEach, expect, it, vi } from "vitest";
+import { validateImages } from "../src/files.js";
 import { downloadCaptures } from "../src/github-artifacts.js";
 import { fixture } from "./fixture.js";
 
@@ -178,6 +179,36 @@ it.each(["failed", "missing", "duplicate", "extra", "unclosed", "expired"])(
     expect(downloaded).toBe(false);
   },
 );
+it("names the limit of a capture artifact that is too large before download", async () => {
+  const test = await setup();
+  test.artifact.size_in_bytes = CAPTURE_JOB_MAX_BYTES + 1;
+  const download = vi.fn(test.download);
+  await expect(
+    downloadCaptures({
+      shards: ["linux"],
+      directory: test.root,
+      environment: test.environment,
+      fetchImpl: test.fetchImpl,
+      download,
+    }),
+  ).rejects.toThrow(
+    `The capture artifact ${test.artifact.name} has 1,073,741,825 bytes. The limit is 1,073,741,824 bytes.`,
+  );
+  expect(download).not.toHaveBeenCalled();
+});
+it("names the limit when the images of the captures are too large together", async () => {
+  const local = await fixture();
+  directories.push(local.directory);
+  const [capture] = local.manifest.captures;
+  if (!capture) {
+    throw new Error("Expected fixture capture");
+  }
+  // The sum is checked before the image file is read.
+  capture.image.bytes = CAPTURE_JOB_MAX_BYTES + 1;
+  await expect(validateImages(local)).rejects.toThrow(
+    "The images of the capture job have at least 1,073,741,825 bytes. The limit is 1,073,741,824 bytes.",
+  );
+});
 it("keeps only a non-rerun shard's verified original attempt", async () => {
   const test = await setup();
   test.environment.GITHUB_RUN_ATTEMPT = "2";

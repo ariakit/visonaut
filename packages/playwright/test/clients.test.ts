@@ -6,10 +6,17 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { PNG } from "pngjs";
-import { FIXED_DIGEST, digestJson, parseManifest, sha256 } from "@visonaut/protocol";
+import {
+  CAPTURE_MANIFEST_MAX_BYTES,
+  FIXED_DIGEST,
+  digestJson,
+  parseManifest,
+  sha256,
+} from "@visonaut/protocol";
 import { zip } from "../../cli/test/archive-fixture.js";
 import { extractCaptureArchive } from "../../cli/src/artifact-archive.js";
 import type { ComparisonOptions } from "../src/index.js";
+import { CAPTURE_CONTENT_TYPE } from "../src/visual.js";
 
 const require = createRequire(import.meta.url);
 const packageDirectory = fileURLToPath(new URL("..", import.meta.url));
@@ -905,9 +912,9 @@ describe("previous capture bundle", () => {
       "Unsupported schemaVersion 2.0",
     ],
     [
-      "a manifest above 8 MiB",
-      (directory) => writeFile(manifestFile(directory), " ".repeat(8 * 1024 * 1024 + 1)),
-      "larger than 8388608 bytes",
+      "a manifest above 64 MiB",
+      (directory) => writeFile(manifestFile(directory), " ".repeat(CAPTURE_MANIFEST_MAX_BYTES + 1)),
+      "larger than 67108864 bytes",
     ],
   ])(
     "falls back to the stability loop for %s",
@@ -951,6 +958,14 @@ it("discovers candidate identities under the immutable full collection configura
     await readFile(path.join(fixture.directory, "evidence/receipt.json"), "utf8"),
   );
   expect(receipt.manifestDigest).toBe(await digestJson(manifest));
+  // Whitespace would use a part of the size that Submit accepts.
+  for (const [name, value] of Object.entries({
+    "manifest.json": manifest,
+    "receipt.json": receipt,
+  })) {
+    const text = await readFile(path.join(fixture.directory, "evidence", name), "utf8");
+    expect(text).toBe(`${JSON.stringify(value)}\n`);
+  }
   expect(receipt.artifactName).toBe(
     `visonaut-discovery-1-789-chromium-1-${await digestJson(manifest)}`,
   );
@@ -993,6 +1008,27 @@ it("fails an incomplete capture even when the test catches the capture error", a
   expect(fixture.output).toContain("required capture started but did not complete");
   await expect(manifestAt(fixture.directory)).rejects.toThrow("ENOENT");
 }, 20000);
+
+it("fails the capture job when its manifest is above the limit of Submit", async () => {
+  // A field that the protocol does not know stays in the manifest. Playwright
+  // sends an attachment at once, so the field must be in the attached body.
+  await using fixture = await runFixture(`test('large manifest', async ({ page }, info) => {
+    const attach = info.attach.bind(info);
+    info.attach = (name, options) => {
+      if (options.contentType !== ${JSON.stringify(CAPTURE_CONTENT_TYPE)}) return attach(name, options);
+      const payload = JSON.parse(options.body.toString());
+      payload.capture.note = 'a'.repeat(${CAPTURE_MANIFEST_MAX_BYTES});
+      return attach(name, { ...options, body: JSON.stringify(payload) });
+    };
+    await page.setContent('<p>Stable</p>');
+    await visual(page, { item: 'large/item', variant: { key: 'one', browser: 'chromium' } });
+  });`);
+  expect(fixture.code).toBe(1);
+  expect(fixture.output).toMatch(
+    /The manifest of the capture job has [\d,]+ bytes\. The limit is 67,108,864 bytes\. Split the captures into more shards\./,
+  );
+  await expect(manifestAt(fixture.directory)).rejects.toThrow("ENOENT");
+}, 30000);
 
 it("stores capture bytes in private attempt files outside diagnostic results", async () => {
   await using fixture = await runFixture(`

@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, rm, symlink, truncate, writeFile } from "node:fs/promis
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { captureRowView } from "@visonaut/protocol";
+import { CAPTURE_MANIFEST_MAX_BYTES, captureRowView } from "@visonaut/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runInternalCli as runCli } from "../src/engine.js";
 import { fixture, imageBytes } from "./fixture.js";
@@ -478,9 +478,11 @@ describe("local data validation before network access", () => {
     directories.push(directory);
     const file = join(directory, "manifest.json");
     await writeFile(file, "{}");
-    await truncate(file, 8 * 1024 * 1024 + 1);
+    await truncate(file, CAPTURE_MANIFEST_MAX_BYTES + 1);
     const { manifest } = await localFixture();
-    expect((await submitShard(prepared, [{ directory, manifest }], environment)).code).toBe(1);
+    const result = await submitShard(prepared, [{ directory, manifest }], environment);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("exceeds its size limit");
   });
 });
 

@@ -47,6 +47,19 @@ export function nameFile(label: string | undefined, error: CliError): CliError {
   return label ? new CliError(`${label}: ${error.message}`, error.exitCode) : error;
 }
 
+interface LimitErrorParams {
+  subject: string;
+  value: number;
+  limit: number;
+  unit: "bytes" | "files";
+}
+
+/** `subject` includes the verb, such as `manifest.json has`. */
+export function limitError({ subject, value, limit, unit }: LimitErrorParams): CliError {
+  const format = (count: number) => `${count.toLocaleString("en-US")} ${unit}`;
+  return new CliError(`${subject} ${format(value)}. The limit is ${format(limit)}.`, 4);
+}
+
 export function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
