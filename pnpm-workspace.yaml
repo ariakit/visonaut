@@ -21,4 +21,4 @@ minimumReleaseAgeExclude:
   - "@cloudflare/workers-types@5.20260922.1"
 
 patchedDependencies:
-  "@changesets/apply-release-plan@8.1.1": patches/@changesets__apply-release-plan@8.1.1.patch
+  "@changesets/apply-release-plan@8.2.0": patches/@changesets__apply-release-plan@8.2.0.patch
