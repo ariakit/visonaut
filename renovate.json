@@ -16,7 +16,7 @@
       "separateMajorMinor": false
     },
     {
-      "matchPackageNames": ["@cloudflare/vite-plugin", "miniflare", "wrangler"],
+      "matchPackageNames": ["@cloudflare/vite-plugin", "cf", "miniflare", "wrangler"],
       "groupName": "Cloudflare Workers SDK"
     },
     {

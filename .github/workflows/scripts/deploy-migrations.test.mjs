@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { readWorker } from "../../../apps/web/tooling/worker-config.ts";
 
 const workflow = await readFile(new URL("../deploy.yml", import.meta.url), "utf8");
 const migration = workflow.slice(
@@ -18,17 +19,21 @@ test("keeps normal and selected schema migrations after retiring one-time conver
     workflow,
     /simplification-cutover\/run\.mjs|VISONAUT_CUTOVER|inputs\.action == '(inspect|convert)'/,
   );
-  assert.match(workflow, /pnpm exec wrangler d1 migrations apply DB --remote --env production/);
+  // The command takes the database ID and not the binding. Without --local, it
+  // changes the remote database, so both jobs must name the one of production.
+  const { id } = readWorker("live").env.DB;
+  const databases = [...workflow.matchAll(/cf d1 migrations apply\s+([\w-]+)/g)];
+  assert.deepEqual(
+    databases.map(([, database]) => database),
+    [id, id],
+  );
   assert.match(migration, /inputs\.action == 'migrate'/);
   assert.match(migration, /run: node \.github\/workflows\/scripts\/deploy-credentials\.mjs/);
   assert.match(
     migration,
     /CLOUDFLARE_API_TOKEN: \$\{\{ secrets\.CLOUDFLARE_MIGRATIONS_API_TOKEN \}\}/,
   );
-  assert.match(
-    migration,
-    /migration_command=\(pnpm exec wrangler d1 migrations apply DB --remote\s+--config apps\/web\/wrangler\.jsonc --env production\)/,
-  );
+  assert.match(migration, /migration_command=\(pnpm exec cf d1 migrations apply\s+[\w-]+\)/);
   assert.match(migration, /timeout --signal=TERM --kill-after=15s 300s/);
   assert.match(migration, /No automatic retry/);
 });

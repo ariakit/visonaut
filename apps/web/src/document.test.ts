@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { unstable_readConfig } from "wrangler";
+import { readWorker, textVariables } from "../tooling/worker-config.ts";
 import { applyTestMigrations } from "../../../tooling/test-migrations.ts";
 import { createGitHubStub } from "../tooling/local-backend/github.ts";
 import { seed } from "../tooling/local-backend/seed.ts";
@@ -14,12 +14,9 @@ import type { BackendEnv } from "./runtime.ts";
 // These tests run the built Worker with its renderer, so `pnpm build` must run
 // first. They show what a browser gets for a document request.
 const web = fileURLToPath(new URL("../", import.meta.url));
-const server = resolve(web, "dist/server");
-const environment = unstable_readConfig({
-  config: resolve(web, "wrangler.jsonc"),
-  env: "local",
-});
-const variables = environment.vars;
+const server = resolve(web, ".cloudflare/output/v1/workers/default/bundle");
+const worker = readWorker("local");
+const variables = textVariables(worker);
 const origin = String(variables.VISONAUT_ORIGIN);
 const maintainer = { id: 15, login: "local-maintainer" };
 const authSecret = randomBytes(32).toString("hex");
@@ -105,8 +102,8 @@ beforeAll(async () => {
         ...workerModules(server),
       ],
       modulesRoot: server,
-      compatibilityDate: environment.compatibility_date,
-      compatibilityFlags: environment.compatibility_flags,
+      compatibilityDate: worker.compatibilityDate,
+      compatibilityFlags: worker.compatibilityFlags,
       bindings: {
         ...variables,
         BETTER_AUTH_SECRET: authSecret,

@@ -1,6 +1,6 @@
 # CI, deployment, and release
 
-Pull requests and manual CI use `checks.yml`. A new push to a pull request cancels the older checks run of that pull request. Checks run from other events, including the call from `deploy.yml`, are never canceled. `deploy.yml` owns normal main verification: it calls these checks once, or not at all for a tree that the pull request tested (see the next paragraph), builds with `CLOUDFLARE_ENV=production`, verifies the exact current main commit, applies compatible D1 migrations, then uses standard Wrangler deploy for the web Worker, the one Worker that it deploys. Package releases use the standard Changesets flow. Public package smoke tests remain in ordinary CI. Required checks retain their names.
+Pull requests and manual CI use `checks.yml`. A new push to a pull request cancels the older checks run of that pull request. Checks run from other events, including the call from `deploy.yml`, are never canceled. `deploy.yml` owns normal main verification: it calls these checks once, or not at all for a tree that the pull request tested (see the next paragraph), builds the web Worker in the mode `live`, verifies the exact current main commit, applies compatible D1 migrations, then uses `cf deploy --prebuilt` for the web Worker, the one Worker that it deploys. Package releases use the standard Changesets flow. Public package smoke tests remain in ordinary CI. Required checks retain their names.
 
 The first job of a push run, `tested`, asks GitHub if the checks already passed for the tree of the commit. The checks do not run again only when each of these facts holds, in this order. The run is in its first attempt, so a new run of all jobs after a failed suite runs the suite again. The commit has one parent, and exactly one pull request introduced it. That pull request is merged into `main` as this commit, from a branch of this repository and not of a fork. The last commit of the pull request has the same Git tree as the commit. That last commit has the parent of the commit in its history, so a checks run for a pull request into `main` tested this tree and not a merge with an older `main`. Each `Gate` check run of that last commit, each attempt included, is from GitHub Actions, is completed, and has the conclusion `success`, and at least one exists. So a `Gate` that passed only in a second attempt runs the checks again. `Gate` is the one required check of the branch rule, and it passes only when each other job of `checks.yml` passed. One limit stays, at the level of the branch rule: the job does not prove which run made a `Gate` check. A check of a run for another base branch counts, for example when a pull request changed its base to `main` with no new push. The job reads `commits/<sha>`, `commits/<sha>/pulls`, `compare/<parent>...<last commit>`, and `commits/<last commit>/check-runs` of the REST API of this repository. When a fact does not hold, the job prints a notice with the fact, and the checks run. When the job cannot tell (a failed request, an answer that it cannot read, a fault of the job), it prints a warning or nothing, and the checks run. The job `tip` and the deploy job start after checks that passed, or after no checks when the job `tested` gave the output `skip`. They do not start after failed or cancelled checks. A manual dispatch does not start the job `tested`, and it runs the checks as before.
 
@@ -8,7 +8,7 @@ After the checks, or after the job `tested` when the checks do not run, a push r
 
 Browser serves the tracked Vite fixture source and does not need a preceding production build. Keep the Build job's full build and installed package smoke check, and the test-shard builds required by adapter and binary coverage. The [D04/D11 measurement record](../../docs/history/evidence/issue-204-ci/README.md) contains the dated setup evidence, prepared full-rerun trial, and remaining external holds. No before/after CI improvement is claimed.
 
-The web build selects its Cloudflare environment before deployment. Its generated production configuration must name `visonaut` and production. Runtime authentication and GitHub App secrets stay in Cloudflare. The deploy jobs use only the two [deployment secrets](#deployment-secrets). Deployment runs are serialized and cannot cancel an update. Worker rollback does not undo D1 migrations or resource changes. Manual `migrate` applies only production D1 migrations with independent credentials and fence acknowledgments. The temporary `inspect` and `convert` actions are removed; their [historical instructions](../../docs/history/operations/simplification-cutover.md#one-time-conversion-runner) remain available.
+The mode of the web build selects the Worker in [`cloudflare.config.ts`](../../apps/web/cloudflare.config.ts). Only `--mode live` selects production, and `--mode live-fence` selects its maintenance Worker. A build with no mode is a preview build, and an unknown mode fails. The build records its mode, and `cf deploy --prebuilt --mode live` stops when the record has another one. The production build must also name `visonaut` and production. Runtime authentication and GitHub App secrets stay in Cloudflare. The deploy jobs use only the two [deployment secrets](#deployment-secrets). Deployment runs are serialized and cannot cancel an update. Worker rollback does not undo D1 migrations or resource changes. Manual `migrate` applies only production D1 migrations with independent credentials and fence acknowledgments. The temporary `inspect` and `convert` actions are removed; their [historical instructions](../../docs/history/operations/simplification-cutover.md#one-time-conversion-runner) remain available.
 
 ## Deployment secrets
 
@@ -16,7 +16,7 @@ The originals are in the 1Password Environment `Visonaut Production`. The deploy
 
 | Secret                            | Use                                      |
 | --------------------------------- | ---------------------------------------- |
-| `CLOUDFLARE_API_TOKEN`            | Wrangler deploy of the Worker            |
+| `CLOUDFLARE_API_TOKEN`            | Deploy of the Worker with `cf`           |
 | `CLOUDFLARE_MIGRATIONS_API_TOKEN` | Migrations of the production D1 database |
 
 Only `main` can deploy to this environment, also for the manual preview, fence, and migration actions. It has no required reviewer, because each push to `main` deploys. Each step names the secrets that it needs:
@@ -38,13 +38,34 @@ Check only the names after that:
 gh secret list --repo ariakit/visonaut --env Production
 ```
 
-Keep the two tokens independent: `deploy-credentials.mjs` stops a deploy or a migration when one is missing or both are equal. Standard Wrangler deploy also reconciles declared routes, queues, cron, and observability, so its token needs the narrow additional permissions for those declared resources. Read back these resources after an isolated test deployment before production. Keep the migration token limited to the production D1 database. R2 Worker bindings need no R2 access key. The repository variable `CLOUDFLARE_ACCOUNT_ID` names the exact Visonaut account.
+Keep the two tokens independent: `deploy-credentials.mjs` stops a deploy or a migration when one is missing or both are equal. `cf deploy` also reconciles declared domains, queues, cron, and observability, so its token needs the narrow additional permissions for those declared resources. Read back these resources after an isolated test deployment before production. Keep the migration token limited to the production D1 database. R2 Worker bindings need no R2 access key. The repository variable `CLOUDFLARE_ACCOUNT_ID` names the exact Visonaut account.
 
-See [GitHub environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments), [1Password Environments](https://www.1password.dev/environments), and [Wrangler deployment](https://developers.cloudflare.com/workers/wrangler/commands/).
+`cf deploy` stops in CI when it can overwrite a change that this repository does not have: the script API changed the Worker last, the dashboard changed it last and its settings differ, a variable or a binding has the name of a remote secret, or the Worker has an active traffic split. Wrangler warned and continued in the first three cases. The deploy job applies the D1 migrations before this stop, so production can then have a newer schema and the older Worker. The manual `preview-web` and `production-fence` actions stop for the same reasons.
+
+Read the change first, and put it into the configuration when it must stay. The workflow has no input for `--force`. When the deploy must replace the change, a maintainer deploys the current commit of `main` by hand, with a Cloudflare login or an API token that can deploy the Worker. Set `CLOUDFLARE_ACCOUNT_ID` to the account in `deploy.yml`, and set `MODE` for the deploy that stopped:
+
+| Stopped deploy            | `MODE`       |
+| ------------------------- | ------------ |
+| Push to `main`            | `live`       |
+| Manual `production-fence` | `live-fence` |
+| Manual `preview-web`      | `preview`    |
+
+Deploy by hand only when the run of the current commit of `main` stopped at `cf deploy`. That run passed the checks, and a push run also applied the migrations. If `main` moved, wait for the run of the new commit.
+
+Do not use `live` while the fence is on: it deploys the full application again and restores the queue consumer.
+
+```sh
+git fetch origin main && git checkout --detach origin/main
+pnpm install --frozen-lockfile
+pnpm --filter @visonaut/web exec vite build --mode "$MODE"
+pnpm --filter @visonaut/web exec cf deploy --prebuilt --mode "$MODE" --tag "$(git rev-parse HEAD)" --force
+```
+
+See [GitHub environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments), [1Password Environments](https://www.1password.dev/environments), and [deployment with `cf`](https://developers.cloudflare.com/cf/projects/#deploy-a-prebuilt-build).
 
 ## One App receiver
 
-Production receives original signed GitHub events at `https://visonaut.com/v1/webhooks`. Preview has synthetic read-only fixtures, no GitHub login, no live API writes, and no scheduled GitHub work. Its source configuration has no D1, R2, comparator service, or queue bindings. Build with `CLOUDFLARE_ENV` unset and use manual `preview-web` with target `preview` to deploy the fixture site. There is no preview schema migration or hosted preview comparator action. The legacy router is retired. Keep the approved preview and receiver evidence limits in the [current contract](../../docs/current-contract.md#publication); do not turn unverified hosted probes into completed checks or new prerequisites.
+Production receives original signed GitHub events at `https://visonaut.com/v1/webhooks`. Preview has synthetic read-only fixtures, no GitHub login, no live API writes, and no scheduled GitHub work. Its source configuration has no D1, R2, comparator service, or queue bindings. Use manual `preview-web` with target `preview` to build and deploy the fixture site. There is no preview schema migration or hosted preview comparator action. The legacy router is retired. Keep the approved preview and receiver evidence limits in the [current contract](../../docs/current-contract.md#publication); do not turn unverified hosted probes into completed checks or new prerequisites.
 
 GitHub does not automatically redeliver a failed webhook. The production scheduler uses an App JWT to inspect the newest delivery page in each recovery run, and then one older page of its walk through the list. A failed delivery with no local receipt gets bounded redelivery requests, until GitHub lists a successful delivery for the same GUID; received events use existing D1 reconciliation. Persistent failures appear in Visonaut's operations alerts. Operators can inspect the delivery GUID in App settings, fix the receiver, request manual redelivery, and verify that GitHub lists the new delivery as successful. A webhook that can start no work gets no D1 receipt. See [GitHub App delivery APIs](https://docs.github.com/en/rest/apps/webhooks).
 

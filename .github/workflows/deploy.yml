@@ -133,7 +133,7 @@ jobs:
       contents: read
     env:
       CI: true
-      WRANGLER_SEND_METRICS: false
+      CF_SEND_TELEMETRY: false
       CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -148,9 +148,7 @@ jobs:
           package-manager-cache: false
       - run: pnpm install --frozen-lockfile
       - name: Build for production before using deployment secrets
-        run: pnpm build
-        env:
-          CLOUDFLARE_ENV: production
+        run: pnpm --filter @visonaut/web build:live
       - name: Require the current main commit and production build
         run: node .github/workflows/scripts/deploy-source.mjs
         env:
@@ -162,12 +160,15 @@ jobs:
           CLOUDFLARE_MIGRATIONS_API_TOKEN: ${{ secrets.CLOUDFLARE_MIGRATIONS_API_TOKEN }}
       - name: Apply production schema migrations
         working-directory: apps/web
-        run: pnpm exec wrangler d1 migrations apply DB --remote --env production
+        # Without --local, this command changes the production database.
+        run: pnpm exec cf d1 migrations apply 3c0b122f-9186-4d34-80a8-09a50eed2cc1
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_MIGRATIONS_API_TOKEN }}
       - name: Deploy production web worker
-        # /health returns this tag as the version.
-        run: pnpm exec wrangler deploy --config apps/web/dist/server/wrangler.json --tag "$GITHUB_SHA"
+        working-directory: apps/web
+        # /health returns this tag as the version. The command stops when the
+        # build has another mode.
+        run: pnpm exec cf deploy --prebuilt --mode live --tag "$GITHUB_SHA"
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Read the deployed version back from production
@@ -188,7 +189,7 @@ jobs:
       contents: read
     env:
       CI: true
-      WRANGLER_SEND_METRICS: false
+      CF_SEND_TELEMETRY: false
       CLOUDFLARE_ACCOUNT_ID: b04f3af3f0f10a6b9481bc23ba974eca
       VISONAUT_MIGRATION_TARGET: ${{ inputs.target }}
       VISONAUT_MIGRATION_WRITE_FENCE: ${{ inputs.write_fence }}
@@ -228,14 +229,11 @@ jobs:
         run: |
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
-          import { existsSync } from 'node:fs';
-          import { unstable_readConfig } from 'wrangler';
-          assert.equal(existsSync('apps/web/.wrangler/deploy/config.json'), false,
-            'Migrations must not use a redirected application build.');
-          const configuration = unstable_readConfig({ config: 'apps/web/wrangler.jsonc', env: 'production' });
-          assert.deepEqual(configuration.d1_databases.map(({ binding, database_id }) => ({ binding, database_id })), [{
-            binding: 'DB', database_id: '3c0b122f-9186-4d34-80a8-09a50eed2cc1'
-          }]);
+          import configuration from './apps/web/cloudflare.config.ts';
+          const { worker } = configuration({ mode: 'live', isPreview: false });
+          assert.deepEqual(Object.entries(worker.env).filter(([, { type }]) => type === 'd1'), [
+            ['DB', { type: 'd1', name: 'visonaut', id: '3c0b122f-9186-4d34-80a8-09a50eed2cc1' }]
+          ]);
           JS
       - name: Require both independent credentials
         run: node .github/workflows/scripts/deploy-credentials.mjs
@@ -243,6 +241,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_MIGRATIONS_API_TOKEN: ${{ secrets.CLOUDFLARE_MIGRATIONS_API_TOKEN }}
       - name: Apply only the selected existing D1 migrations
+        working-directory: apps/web
         shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_MIGRATIONS_API_TOKEN }}
@@ -250,8 +249,8 @@ jobs:
           set -euo pipefail
           umask 077
           ulimit -f 8192
-          migration_command=(pnpm exec wrangler d1 migrations apply DB --remote
-            --config apps/web/wrangler.jsonc --env production)
+          migration_command=(pnpm exec cf d1 migrations apply
+            3c0b122f-9186-4d34-80a8-09a50eed2cc1)
           set +e
           timeout --signal=TERM --kill-after=15s 300s "${migration_command[@]}" \
             >"$RUNNER_TEMP/visonaut-migration-stdout.log" \
@@ -289,8 +288,9 @@ jobs:
       contents: read
     env:
       CI: true
-      WRANGLER_SEND_METRICS: false
+      CF_SEND_TELEMETRY: false
       CLOUDFLARE_ACCOUNT_ID: b04f3af3f0f10a6b9481bc23ba974eca
+      VISONAUT_WEB_MODE: ${{ inputs.action == 'preview-web' && 'preview' || 'live-fence' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -303,9 +303,9 @@ jobs:
           node-version-file: package.json
           package-manager-cache: false
       - run: pnpm install --frozen-lockfile
-      - name: Build only the preview application before using secrets
-        if: inputs.action == 'preview-web'
-        run: env -u CLOUDFLARE_ENV pnpm build
+      - name: Build only the selected Worker before using secrets
+        working-directory: apps/web
+        run: pnpm exec vite build --mode "$VISONAUT_WEB_MODE"
       - name: Require current main
         run: node .github/workflows/scripts/deploy-source.mjs
         env:
@@ -317,84 +317,62 @@ jobs:
         run: |
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
-          import { constants, copyFileSync, existsSync, readFileSync } from 'node:fs';
-          import { experimental_patchConfig, unstable_readConfig } from 'wrangler';
+          import { readdirSync, readFileSync } from 'node:fs';
+          import configuration from './apps/web/cloudflare.config.ts';
           const preview = process.env.VISONAUT_WEB_ACTION === 'preview-web';
           assert(preview || process.env.VISONAUT_WEB_ACTION === 'production-fence', 'Invalid web deployment action');
+          const mode = preview ? 'preview' : 'live-fence';
+          assert.equal(process.env.VISONAUT_WEB_MODE, mode);
+          const schedule = { type: 'scheduled', schedule: '*/5 * * * *' };
           if (!preview) {
-            assert.equal(existsSync('apps/web/.wrangler/deploy/config.json'), false, 'The fence must not use a redirected application build');
+            // The fence omits the consumer, so compare the consumer of production.
+            const { worker } = configuration({ mode: 'live', isPreview: false });
+            assert.deepEqual(worker.triggers, [schedule, {
+              type: 'queue',
+              name: 'visonaut-production-operations',
+              maxBatchSize: 1,
+              maxBatchTimeout: 1,
+              maxConcurrency: 1,
+              maxRetries: 5,
+              retryDelay: 60,
+              deadLetterQueue: 'visonaut-production-dead-letter'
+            }]);
           }
-          const original = preview ? 'apps/web/dist/server/wrangler.json' : 'apps/web/wrangler.jsonc';
-          const temporary = preview ? 'apps/web/dist/server/cutover-wrangler.json' : 'apps/web/cutover-wrangler.jsonc';
-          const originalConfiguration = preview
-            ? JSON.parse(readFileSync(original, 'utf8'))
-            : unstable_readConfig({ config: original, env: 'production' });
-          assert.deepEqual(originalConfiguration.queues.consumers, preview ? [] : [{
-            queue: 'visonaut-production-operations',
-            max_batch_size: 1,
-            max_batch_timeout: 1,
-            max_concurrency: 1,
-            max_retries: 5,
-            retry_delay: 60,
-            dead_letter_queue: 'visonaut-production-dead-letter'
-          }]);
-          // Sibling copies preserve relative entrypoint, asset, and migration paths.
-          copyFileSync(original, temporary, constants.COPYFILE_EXCL);
-          if (!preview) {
-            // Deploy must not restore a consumer removed for the cutover fence.
-            experimental_patchConfig(temporary, { env: { production: { queues: { consumers: [] } } } }, false);
-          }
-          const configuration = preview
-            ? JSON.parse(readFileSync(temporary, 'utf8'))
-            : unstable_readConfig({ config: temporary, env: 'production' });
-          assert.equal(configuration.name, preview ? 'visonaut-preview' : 'visonaut');
-          assert.equal(configuration.vars?.VISONAUT_ENVIRONMENT, preview ? 'preview' : 'production');
-          assert.equal(configuration.vars?.VISONAUT_ORIGIN, preview ? 'https://preview.visonaut.com' : 'https://visonaut.com');
-          assert.equal(configuration.vars?.VISONAUT_LAUNCH_ENABLED, preview ? 'false' : 'true');
-          assert.deepEqual(configuration.d1_databases.map(({ binding, database_id }) => ({ binding, database_id })), preview ? [] : [{
-            binding: 'DB', database_id: '3c0b122f-9186-4d34-80a8-09a50eed2cc1'
-          }]);
-          assert.deepEqual(configuration.r2_buckets.map(({ binding, bucket_name }) => ({ binding, bucket_name })), preview ? [] : [
-            { binding: 'IMAGES', bucket_name: 'visonaut-images' },
-            { binding: 'QUARANTINE', bucket_name: 'visonaut-quarantine' }
-          ]);
-          assert.deepEqual(configuration.services, []);
-          assert.deepEqual(configuration.queues.consumers, []);
-          assert.deepEqual(configuration.triggers.crons, preview ? [] : ['*/5 * * * *']);
-          assert.equal(configuration.observability.enabled, true);
-          assert.equal(configuration.observability.traces.enabled, true);
-          assert.equal(configuration.preview_urls, false);
-          assert.equal(configuration.workers_dev, true);
-          assert.deepEqual(configuration.routes, preview
-            ? [{ pattern: 'preview.visonaut.com', custom_domain: true, zone_name: 'visonaut.com' }]
-            : [{ pattern: 'visonaut.com', custom_domain: true }]);
-          assert.deepEqual(configuration.queues.producers.map(({ binding, queue }) => ({ binding, queue })), preview ? [] : [
-            { binding: 'OPERATIONS', queue: 'visonaut-production-operations' }
-          ]);
-          assert.equal(configuration.migrations?.length ?? 0, 0);
-          assert.equal(configuration.containers?.length ?? 0, 0);
-          assert.equal(configuration.durable_objects?.bindings?.length ?? 0, 0);
+          // The deploy reads only this output. It has one Worker and no container.
+          const output = 'apps/web/.cloudflare/output/v1';
+          assert.deepEqual(readdirSync(output).sort(), ['config.json', 'workers']);
+          assert.deepEqual(readdirSync(`${output}/workers`), ['default']);
+          assert.deepEqual(JSON.parse(readFileSync(`${output}/config.json`, 'utf8')).buildContext, { isPreview: false, mode });
+          const worker = JSON.parse(readFileSync(`${output}/workers/default/worker.config.json`, 'utf8'));
+          assert.equal(worker.name, preview ? 'visonaut-preview' : 'visonaut');
+          assert.equal(worker.env.VISONAUT_ENVIRONMENT.value, preview ? 'preview' : 'production');
+          assert.equal(worker.env.VISONAUT_ORIGIN.value, preview ? 'https://preview.visonaut.com' : 'https://visonaut.com');
+          assert.equal(worker.env.VISONAUT_LAUNCH_ENABLED.value, preview ? 'false' : 'true');
+          // Every binding that is not a variable or a secret can reach a resource.
+          const resources = Object.entries(worker.env).filter(([, { type }]) => type !== 'text' && type !== 'secret');
+          assert.deepEqual(Object.fromEntries(resources), preview ? {} : {
+            DB: { type: 'd1', name: 'visonaut', id: '3c0b122f-9186-4d34-80a8-09a50eed2cc1' },
+            IMAGES: { type: 'r2', name: 'visonaut-images' },
+            QUARANTINE: { type: 'r2', name: 'visonaut-quarantine' },
+            OPERATIONS: { type: 'queue', name: 'visonaut-production-operations' },
+            CF_VERSION_METADATA: { type: 'version-metadata' }
+          });
+          // A deploy must not restore a consumer removed for the cutover fence.
+          assert.deepEqual(worker.triggers ?? [], preview ? [] : [schedule]);
+          assert.equal(worker.observability.enabled, true);
+          assert.equal(worker.observability.traces.enabled, true);
+          assert.equal(worker.previewUrls, false);
+          assert.equal(worker.workersDev, true);
+          assert.deepEqual(worker.domains, [preview ? 'preview.visonaut.com' : 'visonaut.com']);
+          assert.equal(Object.keys(worker.exports ?? {}).length, 0);
           JS
       - name: Dry-run only the selected deployment
-        env:
-          VISONAUT_WEB_ACTION: ${{ inputs.action }}
-        run: |
-          if [ "$VISONAUT_WEB_ACTION" = preview-web ]; then
-            pnpm exec wrangler deploy --config apps/web/dist/server/cutover-wrangler.json --dry-run
-          else
-            pnpm exec wrangler deploy apps/web/src/cutover-fence.ts --config apps/web/cutover-wrangler.jsonc --env production --dry-run
-          fi
+        working-directory: apps/web
+        run: pnpm exec cf deploy --prebuilt --mode "$VISONAUT_WEB_MODE" --dry-run
       - name: Deploy only the selected Worker
+        working-directory: apps/web
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          VISONAUT_WEB_ACTION: ${{ inputs.action }}
         run: |
           test -n "$CLOUDFLARE_API_TOKEN"
-          if [ "$VISONAUT_WEB_ACTION" = preview-web ]; then
-            pnpm exec wrangler deploy --config apps/web/dist/server/cutover-wrangler.json
-          else
-            pnpm exec wrangler deploy apps/web/src/cutover-fence.ts --config apps/web/cutover-wrangler.jsonc --env production
-          fi
-      - name: Remove temporary consumer-free deployment configs
-        if: always()
-        run: rm -f -- apps/web/dist/server/cutover-wrangler.json apps/web/cutover-wrangler.jsonc
+          pnpm exec cf deploy --prebuilt --mode "$VISONAUT_WEB_MODE"

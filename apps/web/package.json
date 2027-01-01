@@ -5,13 +5,15 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
-    "dev:local": "vite build && node tooling/local-backend/run.mjs",
-    "build": "vite build",
+    "dev:local": "pnpm build && node tooling/local-backend/run.mjs",
+    "build": "vite build --mode preview",
+    "build:live": "vite build --mode live",
+    "build:live-fence": "vite build --mode live-fence",
     "preview": "vite preview --host 127.0.0.1",
-    "typecheck": "wrangler types && tsc6 --noEmit && tsc6 --noEmit -p tooling/local-backend && tsc6 --noEmit -p tooling/capture-limit",
-    "deploy": "pnpm build && wrangler deploy",
-    "db:local": "wrangler d1 migrations apply DB --local --env production",
-    "db:remote": "wrangler d1 migrations apply DB --remote --env production"
+    "typecheck": "cf workers types && tsc6 --noEmit && tsc6 --noEmit -p tooling/local-backend && tsc6 --noEmit -p tooling/capture-limit",
+    "deploy": "pnpm build && cf deploy --prebuilt --mode preview",
+    "db:local": "cf d1 migrations apply 3c0b122f-9186-4d34-80a8-09a50eed2cc1 --local",
+    "db:remote": "cf d1 migrations apply 3c0b122f-9186-4d34-80a8-09a50eed2cc1"
   },
   "dependencies": {
     "@ariakit/react": "0.4.46",
@@ -34,7 +36,7 @@
     "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "1.72.4",
+    "@cloudflare/vite-plugin": "2.2.3",
     "@cloudflare/workers-types": "5.20261225.1",
     "@playwright/test": "1.66.1",
     "@tailwindcss/vite": "4.3.5",
@@ -42,6 +44,7 @@
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.4.0",
+    "cf": "1.4.0",
     "jose": "6.3.1",
     "miniflare": "5.20261217.1",
     "tailwindcss": "4.3.5",

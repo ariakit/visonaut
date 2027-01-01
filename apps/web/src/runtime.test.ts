@@ -1,8 +1,7 @@
 import { readTestMigrations } from "../../../tooling/test-migrations.ts";
-import { fileURLToPath } from "node:url";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { unstable_readConfig } from "wrangler";
+import { readWorker, textVariables } from "../tooling/worker-config.ts";
 import * as api from "./api/index.ts";
 import { measureD1 } from "./api/test-d1-costs.ts";
 import * as capacity from "./capacity.ts";
@@ -36,19 +35,16 @@ const hostileCount = { errorName: "other", code: "other", count: 1 } as const;
 const queueResponse = { metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } } };
 
 beforeAll(async () => {
-  const configuration = unstable_readConfig({
-    config: fileURLToPath(new URL("../wrangler.jsonc", import.meta.url)),
-    env: "production",
-  });
+  const variables = textVariables(readWorker("live"));
   runtime = new Miniflare(
     convertV4MiniflareOptions({
       modules: true,
       script: "export default { fetch() { return new Response('runtime tests'); } };",
       compatibilityDate: "2026-09-22",
       bindings: {
-        ...configuration.vars,
+        ...variables,
         VISONAUT_API_LIMITS: JSON.stringify({
-          ...JSON.parse(String(configuration.vars?.VISONAUT_API_LIMITS)),
+          ...JSON.parse(String(variables.VISONAUT_API_LIMITS)),
           databaseWarningBytes: 100000000,
           databaseAdmissionBytes: 200000000,
           maximumActiveRuns: 1,
@@ -106,19 +102,16 @@ afterAll(async () => {
 });
 
 it("keeps live workflow and authentication configuration only in production", () => {
-  const preview = unstable_readConfig({
-    config: fileURLToPath(new URL("../wrangler.jsonc", import.meta.url)),
-  });
-  expect(preview.vars?.VISONAUT_ENVIRONMENT).toBe("preview");
-  expect(preview.vars?.GITHUB_APP_ID).toBeUndefined();
-  expect(preview.vars?.GITHUB_CLIENT_ID).toBeUndefined();
-  expect(preview.vars?.VISONAUT_WORKFLOW_OWNED).toBeUndefined();
-  expect(preview.triggers.crons).toEqual([]);
-  expect(preview.d1_databases).toEqual([]);
-  expect(preview.r2_buckets).toEqual([]);
-  expect(preview.services).toEqual([]);
-  expect(preview.queues.producers).toEqual([]);
-  expect(preview.queues.consumers).toEqual([]);
+  const worker = readWorker("preview");
+  const preview = textVariables(worker);
+  expect(preview.VISONAUT_ENVIRONMENT).toBe("preview");
+  expect(preview.GITHUB_APP_ID).toBeUndefined();
+  expect(preview.GITHUB_CLIENT_ID).toBeUndefined();
+  expect(preview.VISONAUT_WORKFLOW_OWNED).toBeUndefined();
+  // Every binding of preview is a variable, so it has no database, bucket,
+  // queue, service, or secret.
+  expect(Object.keys(worker.env)).toEqual(Object.keys(preview));
+  expect(worker).not.toHaveProperty("triggers");
   const workflow = apiBindings(env).configuration.workflowOwned;
   expect(workflow).toBeDefined();
   // D-OPS-04: production holds no workflow blob, no workflow ref, and no adapter digest.
@@ -129,11 +122,8 @@ it("keeps live workflow and authentication configuration only in production", ()
     submitJobName: "App / Visual Submit",
   });
   expect(JSON.parse(String(env.VISONAUT_WORKFLOW_OWNED))).toEqual(workflow);
-  const production = unstable_readConfig({
-    config: fileURLToPath(new URL("../wrangler.jsonc", import.meta.url)),
-    env: "production",
-  });
-  expect(Object.keys(production.vars ?? {}).sort()).toEqual([
+  const production = textVariables(readWorker("live"));
+  expect(Object.keys(production).sort()).toEqual([
     "GITHUB_APP_ID",
     "GITHUB_CLIENT_ID",
     "GITHUB_INSTALLATION_ID",
@@ -165,7 +155,7 @@ it("keeps live workflow and authentication configuration only in production", ()
   // Production shows the result of a new commit as the commit status of the
   // App bot, visonaut-ci[bot]. The preview has no App.
   expect(operationsContext(env).statusCreatorId).toBe("332309535");
-  expect(preview.vars?.VISONAUT_STATUS_CREATOR_ID).toBe("");
+  expect(preview.VISONAUT_STATUS_CREATOR_ID).toBe("");
 });
 
 it("reads the status creator only as the numeric user ID of the App bot", () => {

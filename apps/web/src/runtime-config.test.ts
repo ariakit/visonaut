@@ -1,7 +1,6 @@
-import { fileURLToPath } from "node:url";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { unstable_readConfig } from "wrangler";
+import { readWorker, textVariables } from "../tooling/worker-config.ts";
 import {
   apiBindings,
   type BackendEnv,
@@ -9,7 +8,6 @@ import {
   operationsBudget,
 } from "./runtime.ts";
 
-const configurationPath = fileURLToPath(new URL("../wrangler.jsonc", import.meta.url));
 const previousApiLimits = {
   maximumImageBytes: 2097152,
   maximumShardBytes: 536870912,
@@ -34,14 +32,14 @@ let runtime: Miniflare;
 let bindings: BackendEnv;
 
 beforeAll(async () => {
-  const configuration = unstable_readConfig({ config: configurationPath, env: "production" });
+  const variables = textVariables(readWorker("live"));
   runtime = new Miniflare(
     convertV4MiniflareOptions({
       modules: true,
       script: "export default { fetch() { return new Response('configuration tests'); } };",
       compatibilityDate: "2026-09-22",
       bindings: {
-        ...configuration.vars,
+        ...variables,
         BETTER_AUTH_SECRET: "configuration-test-secret",
         CAPABILITY_SECRET: "configuration-test-secret",
         GITHUB_CLIENT_SECRET: "configuration-test-secret",
@@ -99,23 +97,20 @@ describe("runtime numeric configuration", () => {
     },
   );
   it.each([
-    { environment: undefined, limits: {} },
+    { mode: "preview" as const, limits: {} },
     {
-      environment: "production",
+      mode: "live" as const,
       limits: { databaseWarningBytes: 3221225472, databaseAdmissionBytes: 4294967296 },
     },
-  ])(
-    "preserves remaining numeric bounds in Wrangler environment $environment",
-    ({ environment, limits }) => {
-      const configuration = unstable_readConfig({ config: configurationPath, env: environment });
-      const env = configurationEnv({
-        VISONAUT_API_LIMITS: configuration.vars.VISONAUT_API_LIMITS,
-        VISONAUT_OPERATIONS_BUDGET: configuration.vars.VISONAUT_OPERATIONS_BUDGET,
-      });
-      expect(resolvedApiLimits(env)).toEqual({ ...previousApiLimits, ...limits });
-      expect(operationsBudget(env)).toEqual(previousOperationsBudget);
-    },
-  );
+  ])("preserves remaining numeric bounds in the mode $mode", ({ mode, limits }) => {
+    const variables = textVariables(readWorker(mode));
+    const env = configurationEnv({
+      VISONAUT_API_LIMITS: variables.VISONAUT_API_LIMITS,
+      VISONAUT_OPERATIONS_BUDGET: variables.VISONAUT_OPERATIONS_BUDGET,
+    });
+    expect(resolvedApiLimits(env)).toEqual({ ...previousApiLimits, ...limits });
+    expect(operationsBudget(env)).toEqual(previousOperationsBudget);
+  });
 
   it.each([undefined, "{}"])("uses exact defaults for missing or empty overrides %s", (value) => {
     const env = configurationEnv({
