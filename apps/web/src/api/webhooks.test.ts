@@ -1817,6 +1817,30 @@ describe("pre-run App checks", () => {
     expect(fixture.state.statuses).toEqual([]);
   });
 
+  it("ends an uncreated candidate of a closed PR whose branch has a newer PR", async () => {
+    const fixture = preRunFixture();
+    const candidate = await candidateForWebhook(fixture.github, fixture.webhook);
+    if (!candidate) throw new Error("Missing candidate");
+    await recordPreRunCandidate(apiContext(preRunBindings), fixture.github, candidate);
+    const before = await database.prepare("SELECT * FROM pre_run_checks").all();
+    fixture.state.pullState = "closed";
+    // The recorded candidate names PR 7, and GitHub lists the newer PR.
+    fixture.state.run.pull_requests = [
+      { number: 8, head: { repo: { id: 100 } }, base: { repo: { id: 100 } } },
+    ];
+    expect(
+      await settlePreRunWorkflow(
+        apiContext(preRunBindings),
+        fixture.github,
+        fixture.workflowWebhook(),
+      ),
+    ).toBe("historical");
+    expect((await database.prepare("SELECT * FROM pre_run_checks").all()).results).toEqual(
+      before.results,
+    );
+    expect(fixture.state.statuses).toEqual([]);
+  });
+
   it("keeps an uncreated candidate of an open PR retryable while its head is current", async () => {
     const fixture = preRunFixture();
     const candidate = await candidateForWebhook(fixture.github, fixture.webhook);
@@ -2068,6 +2092,173 @@ describe("pre-run App checks", () => {
       settlePreRunWorkflow(apiContext(preRunBindings), fixture.github, fixture.workflowWebhook()),
     ).rejects.toMatchObject({ code: "workflow_candidate" });
     expect(postedStates(fixture)).toEqual(["pending"]);
+  });
+
+  // Run 76 owns the check of the head. Run 77 has the same head, and it ended
+  // before it bound a check, such as after a cancel in its Plan job.
+  async function otherRunCheckFixture(state: "docs_complete" | "active") {
+    const fixture = preRunFixture();
+    const candidate = await candidateForWebhook(fixture.github, fixture.webhook);
+    if (!candidate) throw new Error("Missing candidate");
+    await recordPreRunCandidate(apiContext(preRunBindings), fixture.github, candidate);
+    await database
+      .prepare(
+        "UPDATE pre_run_checks SET state=?,check_id=external_id,workflow_run_id='76',workflow_attempt=1",
+      )
+      .bind(state)
+      .run();
+    fixture.state.pullState = "closed";
+    fixture.state.run.pull_requests = [];
+    fixture.state.run.conclusion = "cancelled";
+    // An edited PR after main moved records a second merge of the same head.
+    const recordSecondCandidate = () =>
+      recordPreRunCandidate(apiContext(preRunBindings), fixture.github, {
+        ...candidate,
+        testedSha: "e".repeat(40),
+      });
+    return { fixture, recordSecondCandidate };
+  }
+
+  it.each(
+    ["closed", "closed-branch-reused", "head-changed", "second-candidate"].flatMap((condition) =>
+      ["completed", "in_progress", "requested"].map((action) => [condition, action]),
+    ),
+  )(
+    "ends a run whose head has the check of another run, and the next pass reads GitHub 0 times and writes 0 rows: %s, %s",
+    async (condition, action) => {
+      const { fixture, recordSecondCandidate } = await otherRunCheckFixture(
+        condition === "second-candidate" ? "active" : "docs_complete",
+      );
+      const association = { head: { repo: { id: 100 } }, base: { repo: { id: 100 } } };
+      if (condition === "closed-branch-reused") {
+        fixture.state.run.pull_requests = [{ number: 8, ...association }];
+      } else if (condition === "head-changed") {
+        fixture.state.pullState = "open";
+        fixture.state.pullHeadSha = "d".repeat(40);
+        fixture.state.run.pull_requests = [{ number: 7, ...association }];
+      } else if (condition === "second-candidate") {
+        await recordSecondCandidate();
+      }
+      const before = await database.prepare("SELECT * FROM pre_run_checks").all();
+      expect(before.results).toHaveLength(condition === "second-candidate" ? 2 : 1);
+      const webhook = fixture.workflowWebhook();
+      webhook.payload.action = action;
+      const passes = await reconcileTwice(fixture, webhook);
+      expect(passes.first).toEqual({ checked: 1, pending: [] });
+      // The check belongs to run 76, so run 77 does not change it.
+      expect(passes.statusPosts).toBe(0);
+      expect((await database.prepare("SELECT * FROM pre_run_checks").all()).results).toEqual(
+        before.results,
+      );
+      expect(passes.second).toEqual({ checked: 0, pending: [] });
+      expect(passes.requests).toBe(0);
+      expect(passes.rowsWritten).toBe(0);
+    },
+  );
+
+  // All checks of a head share one commit status, and the newest started check
+  // owns it. An older check closes with no status update.
+  it.each([
+    { otherRun: "older", age: -1000, statuses: ["pending", "failure"] },
+    { otherRun: "newer", age: 1000, statuses: ["pending"] },
+  ])(
+    "fails only the stale unbound check of a head when the check of another run is $otherRun",
+    async ({ age, statuses }) => {
+      const fixture = await staleUnboundCheckFixture();
+      fixture.state.pullState = "closed";
+      fixture.state.run.pull_requests = [];
+      fixture.state.run.conclusion = "cancelled";
+      await database
+        .prepare(`INSERT INTO pre_run_checks(tested_sha,generation,repository_id,
+          source_sha,base_sha,kind,ref,pull_request_number,docs_only,external_id,check_id,check_head_sha,
+          status_state,state,workflow_run_id,workflow_attempt,created_at,updated_at)
+          SELECT ?,0,repository_id,source_sha,base_sha,kind,ref,pull_request_number,0,'other-run',
+            'other-run',check_head_sha,'pending','active','76',1,created_at+?,updated_at
+          FROM pre_run_checks`)
+        .bind("e".repeat(40), age)
+        .run();
+      expect(
+        await settlePreRunWorkflow(
+          apiContext(preRunBindings),
+          fixture.github,
+          fixture.workflowWebhook(),
+        ),
+      ).toBe("historical");
+      expect(postedStates(fixture)).toEqual(statuses);
+      expect(
+        (
+          await database
+            .prepare(
+              "SELECT workflow_run_id,state,status_state FROM pre_run_checks ORDER BY workflow_run_id",
+            )
+            .all()
+        ).results,
+      ).toEqual([
+        { workflow_run_id: null, state: "failed", status_state: "failure" },
+        { workflow_run_id: "76", state: "active", status_state: "pending" },
+      ]);
+    },
+  );
+
+  it.each(["current-head", "running", "stage", "other-PR", "claimed-candidate"])(
+    "keeps a run retryable while its head has the check of another run: %s",
+    async (condition) => {
+      const { fixture, recordSecondCandidate } = await otherRunCheckFixture("docs_complete");
+      const webhook = fixture.workflowWebhook();
+      if (condition === "current-head") {
+        fixture.state.pullState = "open";
+      } else if (condition === "running") {
+        fixture.state.run.status = "in_progress";
+        fixture.state.run.conclusion = null;
+        webhook.payload.action = "in_progress";
+      } else if (condition === "stage") {
+        await database
+          .prepare(`INSERT INTO ingest_staged_runs(id,repository_id,workflow_run_id,
+            workflow_attempt,tested_sha,workflow_source_digest,caller_workflow_path,reusable_workflow_ref,
+            capture_job_prefix,submit_job_name,verified_json,submitted_at,created_at)
+            VALUES('stage','100','77',1,?,'digest','path','ref','capture','submit','{}',1,1)`)
+          .bind(mergeSha)
+          .run();
+      } else {
+        await recordSecondCandidate();
+        await database
+          .prepare(
+            `UPDATE pre_run_checks SET ${
+              condition === "other-PR"
+                ? "pull_request_number=8,ref='refs/pull/8/merge'"
+                : "state='creating',lease_until=9999999999999"
+            } WHERE tested_sha=?`,
+          )
+          .bind("e".repeat(40))
+          .run();
+      }
+      await expect(
+        settlePreRunWorkflow(apiContext(preRunBindings), fixture.github, webhook),
+      ).rejects.toMatchObject({ code: "workflow_candidate" });
+      expect(fixture.state.statuses).toEqual([]);
+    },
+  );
+
+  it("keeps a run retryable when a candidate of its head is claimed during the PR read", async () => {
+    const { fixture, recordSecondCandidate } = await otherRunCheckFixture("docs_complete");
+    await recordSecondCandidate();
+    const request = fixture.github.request;
+    fixture.github.request = async (path, init) => {
+      const result = await request(path, init);
+      if (path.endsWith("/pulls/7")) {
+        await database
+          .prepare(
+            "UPDATE pre_run_checks SET state='creating',lease_until=9999999999999 WHERE tested_sha=?",
+          )
+          .bind("e".repeat(40))
+          .run();
+      }
+      return result;
+    };
+    await expect(
+      settlePreRunWorkflow(apiContext(preRunBindings), fixture.github, fixture.workflowWebhook()),
+    ).rejects.toMatchObject({ code: "workflow_candidate" });
+    expect(fixture.state.statuses).toEqual([]);
   });
 
   it("reuses the uncreated candidate when an acknowledged closed PR reopens", async () => {
