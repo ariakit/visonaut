@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
-import { unstable_readConfig } from "wrangler";
+import { readWorker } from "../../../apps/web/tooling/worker-config.ts";
 import { readBack, readHealthVersion } from "./deploy-readback.mjs";
 
 const commit = "a".repeat(40);
@@ -106,7 +105,7 @@ test("the read of the version fails for a failed status and for an answer that i
 
 test("the production deploy tags the version with the commit and reads it back as the last step", () => {
   const upload =
-    '        run: pnpm exec wrangler deploy --config apps/web/dist/server/wrangler.json --tag "$GITHUB_SHA"\n' +
+    '        run: pnpm exec cf deploy --prebuilt --mode live --tag "$GITHUB_SHA"\n' +
     "        env:\n" +
     "          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}\n";
   assert.ok(deploy.includes(upload));
@@ -120,26 +119,24 @@ test("the production deploy tags the version with the commit and reads it back a
 });
 
 test("the production deploy uploads one Worker, and that Worker binds no other Worker", () => {
-  assert.deepEqual(deploy.match(/wrangler deploy/g), ["wrangler deploy"]);
+  assert.deepEqual(deploy.match(/cf deploy/g), ["cf deploy"]);
   // A service binding names a Worker that this deploy does not upload.
-  const config = fileURLToPath(new URL("../../../apps/web/wrangler.jsonc", import.meta.url));
-  assert.deepEqual(unstable_readConfig({ config, env: "production" }).services, []);
+  const { env } = readWorker("live");
+  assert.ok(Object.values(env).every(({ type }) => type !== "worker"));
 });
 
 test("only production binds the version metadata", () => {
-  const config = fileURLToPath(new URL("../../../apps/web/wrangler.jsonc", import.meta.url));
-  assert.deepEqual(unstable_readConfig({ config, env: "production" }).version_metadata, {
-    binding: "CF_VERSION_METADATA",
-  });
+  const metadata = { type: "version-metadata" };
+  assert.deepEqual(readWorker("live").env.CF_VERSION_METADATA, metadata);
   // The preview and the local environment get no tag, so they need no binding.
-  assert.equal(unstable_readConfig({ config }).version_metadata, undefined);
-  assert.equal(unstable_readConfig({ config, env: "local" }).version_metadata, undefined);
+  for (const mode of ["preview", "local"]) {
+    assert.ok(Object.values(readWorker(mode).env).every(({ type }) => type !== metadata.type));
+  }
 });
 
 test("a failed queue message waits 60 seconds before each retry", () => {
-  const config = fileURLToPath(new URL("../../../apps/web/wrangler.jsonc", import.meta.url));
-  const [consumer] = unstable_readConfig({ config, env: "production" }).queues.consumers;
-  assert.equal(consumer.retry_delay, 60);
-  // The copy that the production fence compares before it removes the consumer.
-  assert.match(workflow, /\n {12}max_retries: 5,\n {12}retry_delay: 60,\n/);
+  const consumer = readWorker("live").triggers.find(({ type }) => type === "queue");
+  assert.equal(consumer.retryDelay, 60);
+  // The copy that the production fence compares before it omits the consumer.
+  assert.match(workflow, /\n {14}maxRetries: 5,\n {14}retryDelay: 60,\n/);
 });

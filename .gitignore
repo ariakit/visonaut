@@ -3,6 +3,7 @@ dist/
 .output/
 .tanstack/
 .wrangler/
+.cloudflare/
 .dev.vars*
 .env*
 !.env.example
@@ -16,6 +17,3 @@ playwright-report/
 .visonaut-app.json
 artifacts/
 .claude/worktrees/
-
-# Generated from the committed Wrangler bindings before type checking.
-**/worker-configuration.d.ts

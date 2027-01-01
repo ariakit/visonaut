@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { applyTestMigrations } from "../../../../tooling/test-migrations.ts";
+import { readWorker, textVariables } from "../worker-config.ts";
 import { runRoutes } from "./run-routes.mjs";
 
 const sourceRoot = fileURLToPath(new URL("../../../../", import.meta.url));
@@ -16,9 +17,9 @@ const rootRequire = createRequire(new URL("../../../../package.json", import.met
 const { Miniflare, convertV4MiniflareOptions } = webRequire("miniflare");
 const { rolldown } = await import(securityRequire.resolve("rolldown"));
 const { chromium } = rootRequire("@playwright/test");
-const config = JSON.parse(
-  readFileSync(new URL("../../dist/server/wrangler.json", import.meta.url)),
-);
+// `pnpm build` builds the preview Worker.
+const worker = readWorker("preview");
+const output = resolve(sourceRoot, "apps/web/.cloudflare/output/v1/workers/default");
 const port = Number(process.env.REVIEW_ROUTE_PORT || 4183);
 if (!Number.isSafeInteger(port) || port < 1024 || port > 65535)
   throw new Error("Choose a local port from 1024 to 65535.");
@@ -45,18 +46,18 @@ const runtime = new Miniflare(
     name: "review-routes-local",
     host: "127.0.0.1",
     port,
-    modules: workerModules(resolve(sourceRoot, "apps/web/dist/server")).sort((first, second) =>
+    modules: workerModules(resolve(output, "bundle")).sort((first, second) =>
       first.path.endsWith("/index.js")
         ? -1
         : second.path.endsWith("/index.js")
           ? 1
           : first.path.localeCompare(second.path),
     ),
-    modulesRoot: resolve(sourceRoot, "apps/web/dist/server"),
-    compatibilityDate: config.compatibility_date,
-    compatibilityFlags: config.compatibility_flags,
+    modulesRoot: resolve(output, "bundle"),
+    compatibilityDate: worker.compatibilityDate,
+    compatibilityFlags: worker.compatibilityFlags,
     assets: {
-      directory: resolve(sourceRoot, "apps/web/dist/client"),
+      directory: resolve(output, "assets"),
       routerConfig: { has_user_worker: true },
     },
     d1Databases: ["DB"],
@@ -64,7 +65,7 @@ const runtime = new Miniflare(
     queueProducers: { OPERATIONS: "local-operations" },
     queueConsumers: { "local-operations": { maxBatchSize: 1, maxBatchTimeout: 0 } },
     bindings: {
-      ...config.vars,
+      ...textVariables(worker),
       VISONAUT_ENVIRONMENT: "local",
       VISONAUT_ORIGIN: origin,
       VISONAUT_LAUNCH_ENABLED: "true",

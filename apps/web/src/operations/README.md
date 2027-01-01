@@ -38,7 +38,7 @@ The service removes the lock itself. A status has no text that needs a person. W
 - When the App shows the locked update, the POST reached GitHub. The service records the update as delivered.
 - Otherwise, the update becomes due again, or `obsolete` when a newer update exists. The sender reads the newest status first and posts nothing when the App already shows the update. The release counts the attempt, so a send that fails each time does not loop: after the last attempt, the update is `dead`, and the alert has the code `exhausted`. See "Send a dead update again".
 
-`VISONAUT_STATUS_CREATOR_ID` in the production variables of the [Wrangler configuration](../../wrangler.jsonc) is the user ID of the App bot. With an empty value, no read can prove a delivery: the sender posts each update, and each locked update is due again, or ends `dead` after its last attempt even when GitHub shows it.
+`VISONAUT_STATUS_CREATOR_ID` in the production variables of the [Worker configuration](../../cloudflare.config.ts) is the user ID of the App bot. With an empty value, no read can prove a delivery: the sender posts each update, and each locked update is due again, or ends `dead` after its last attempt even when GitHub shows it.
 
 A failed read keeps the lock and its alert until a pass reads the status. The `causes` field of the `operations_pass` log has the cause.
 
@@ -46,11 +46,11 @@ A restore of the database also sets `ambiguous = 1` for each update and makes it
 
 ### See the lock
 
-The Status page lists the alert "A GitHub check needs attention". Open the alert: its last line has the kind `check-delivery`, the code `ambiguous` or `exhausted`, and the key of the update as its subject: the external ID of the pre-run row, such as `visonaut:pre:<sha>`, or the digits of the check run of an older commit. Replace `CHECK_ID` with that key. Run these two commands from the root of the repository, with the Cloudflare account of the production Worker. They only read.
+The Status page lists the alert "A GitHub check needs attention". Open the alert: its last line has the kind `check-delivery`, the code `ambiguous` or `exhausted`, and the key of the update as its subject: the external ID of the pre-run row, such as `visonaut:pre:<sha>`, or the digits of the check run of an older commit. Replace `CHECK_ID` with that key. Run these two commands from the root of the repository, with the Cloudflare account of the production Worker. Sign in with `pnpm --filter @visonaut/web exec cf auth login` first, because `cf` does not use the login of Wrangler. The ID is the one of the production database. They only read.
 
 ```sh
-pnpm exec wrangler d1 execute DB --config apps/web/wrangler.jsonc --env production --remote --command "SELECT id, desired_revision, delivered_revision, ambiguous, request_started, lease_until FROM work_checks WHERE id = 'CHECK_ID'"
-pnpm exec wrangler d1 execute DB --config apps/web/wrangler.jsonc --env production --remote --command "SELECT revision, state, attempts, max_attempts, last_error FROM work_status_outbox WHERE check_id = 'CHECK_ID' ORDER BY revision DESC LIMIT 3"
+pnpm --filter @visonaut/web exec cf d1 query 3c0b122f-9186-4d34-80a8-09a50eed2cc1 --sql "SELECT id, desired_revision, delivered_revision, ambiguous, request_started, lease_until FROM work_checks WHERE id = 'CHECK_ID'"
+pnpm --filter @visonaut/web exec cf d1 query 3c0b122f-9186-4d34-80a8-09a50eed2cc1 --sql "SELECT revision, state, attempts, max_attempts, last_error FROM work_status_outbox WHERE check_id = 'CHECK_ID' ORDER BY revision DESC LIMIT 3"
 ```
 
 A locked update has `ambiguous = 1`. The update that the lock holds has the state `sending`, and `last_error` is on that row. After a new decision, a newer update with the state `pending` is above it. `lease_until` is a time in milliseconds since 1970.
@@ -66,8 +66,8 @@ If the run of the update is closed or replaced, the update is not sent, and the 
 Replace `CHECK_ID` in both commands. Run them in this order. The first command makes the update due. The second command removes the lock. An update that has no lock and the state `sending` is never sent again. If that happens, run the first command again. You can run both commands again.
 
 ```sh
-pnpm exec wrangler d1 execute DB --config apps/web/wrangler.jsonc --env production --remote --command "UPDATE work_status_outbox SET state = CASE WHEN revision = (SELECT desired_revision FROM work_checks WHERE id = 'CHECK_ID') THEN 'pending' ELSE 'obsolete' END, attempts = 0, available_at = 0 WHERE check_id = 'CHECK_ID' AND state = 'sending' AND EXISTS (SELECT 1 FROM work_checks WHERE id = 'CHECK_ID' AND (ambiguous = 1 OR lease_token IS NULL))"
-pnpm exec wrangler d1 execute DB --config apps/web/wrangler.jsonc --env production --remote --command "UPDATE work_checks SET ambiguous = 0, request_started = 0, lease_token = NULL, lease_until = NULL, lease_revision = NULL WHERE id = 'CHECK_ID' AND ambiguous = 1"
+pnpm --filter @visonaut/web exec cf d1 query 3c0b122f-9186-4d34-80a8-09a50eed2cc1 --sql "UPDATE work_status_outbox SET state = CASE WHEN revision = (SELECT desired_revision FROM work_checks WHERE id = 'CHECK_ID') THEN 'pending' ELSE 'obsolete' END, attempts = 0, available_at = 0 WHERE check_id = 'CHECK_ID' AND state = 'sending' AND EXISTS (SELECT 1 FROM work_checks WHERE id = 'CHECK_ID' AND (ambiguous = 1 OR lease_token IS NULL))"
+pnpm --filter @visonaut/web exec cf d1 query 3c0b122f-9186-4d34-80a8-09a50eed2cc1 --sql "UPDATE work_checks SET ambiguous = 0, request_started = 0, lease_token = NULL, lease_until = NULL, lease_revision = NULL WHERE id = 'CHECK_ID' AND ambiguous = 1"
 ```
 
 The first command changes nothing for an update that has a lease and no lock: a sender can be at work. Run it again after the lease has ended and a pass has run.
@@ -77,7 +77,7 @@ The first command changes nothing for an update that has a lease and no lock: a 
 A release on the last attempt of the update ends it `dead`. The next pass shows the alert with the code `exhausted`, and the status on GitHub keeps its old title until the next change of the result. Read `last_error` with the second read command, and repair its cause first. When it is empty, a Worker stopped during the send: run the command when the platform problem has ended. Then replace `CHECK_ID` and run this command. It makes the newest update due again with all its attempts. It changes nothing for an older update, or for an update that has a lock or a lease.
 
 ```sh
-pnpm exec wrangler d1 execute DB --config apps/web/wrangler.jsonc --env production --remote --command "UPDATE work_status_outbox SET state = 'pending', attempts = 0, available_at = 0 WHERE check_id = 'CHECK_ID' AND state = 'dead' AND revision = (SELECT desired_revision FROM work_checks WHERE id = 'CHECK_ID' AND ambiguous = 0 AND lease_token IS NULL)"
+pnpm --filter @visonaut/web exec cf d1 query 3c0b122f-9186-4d34-80a8-09a50eed2cc1 --sql "UPDATE work_status_outbox SET state = 'pending', attempts = 0, available_at = 0 WHERE check_id = 'CHECK_ID' AND state = 'dead' AND revision = (SELECT desired_revision FROM work_checks WHERE id = 'CHECK_ID' AND ambiguous = 0 AND lease_token IS NULL)"
 ```
 
 ### Check the result
@@ -108,7 +108,7 @@ The local recovery test restores an actual SQLite snapshot into a separate datab
 
 ## GitHub App settings
 
-Sign-in, the repository checks, and the pull request comments use one GitHub App. `GITHUB_APP_ID` in the production variables of the [Wrangler configuration](../../wrangler.jsonc) is its ID. The registration of this App must have the six settings below. This file records the requirement, not the state. Read the settings on the settings page of the App, and read them again after each change of the registration.
+Sign-in, the repository checks, and the pull request comments use one GitHub App. `GITHUB_APP_ID` in the production variables of the [Worker configuration](../../cloudflare.config.ts) is its ID. The registration of this App must have the six settings below. This file records the requirement, not the state. Read the settings on the settings page of the App, and read them again after each change of the registration.
 
 | Setting                         | Required value | Place on the settings page of the App                                                                                                           |
 | ------------------------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -134,7 +134,7 @@ The service receives the events of the GitHub App at `/v1/webhooks`. In each pas
 
 ## Secret rotation
 
-The production Worker `visonaut` has five secrets. `secrets.required` in the production part of the [Wrangler configuration](../../wrangler.jsonc) lists them. Each secret has one accepted value: the service does not accept an old value and a new value at the same time. The preview Worker needs none of these secrets. The Deploy workflow does not read or write them.
+The production Worker `visonaut` has five secrets. The `bindings.secret()` entries in the [Worker configuration](../../cloudflare.config.ts) list them. Each secret has one accepted value: the service does not accept an old value and a new value at the same time. The preview Worker needs none of these secrets. The Deploy workflow does not read or write them.
 
 The originals are in the 1Password Environment `Visonaut Worker Production`. Cloudflare does not show a value again. So in each rotation, also save the new value in 1Password, before you delete an old value or a key file. The first values came from the earlier secret store on 2026-12-20, and nobody could compare them with the values of the Worker. Do not use them to replace a value that works.
 

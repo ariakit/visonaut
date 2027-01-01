@@ -1,12 +1,11 @@
 import { applyTestMigrations } from "../../../tooling/test-migrations.ts";
-import { fileURLToPath } from "node:url";
 import { ProtocolError } from "@visonaut/protocol";
 import * as security from "@visonaut/security";
 import { SecurityError } from "@visonaut/security";
 import { ConflictError, IncompleteError } from "@visonaut/service";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
-import { unstable_readConfig } from "wrangler";
+import { readWorker, textVariables } from "../tooling/worker-config.ts";
 import * as api from "./api/index.ts";
 import * as preRun from "./api/pre-run.ts";
 import { measureD1 } from "./api/test-d1-costs.ts";
@@ -32,17 +31,14 @@ const createAuth = security.createAuth;
 const authContexts: Promise<unknown>[] = [];
 
 beforeAll(async () => {
-  const configuration = unstable_readConfig({
-    config: fileURLToPath(new URL("../wrangler.jsonc", import.meta.url)),
-    env: "production",
-  });
+  const variables = textVariables(readWorker("live"));
   runtime = new Miniflare(
     convertV4MiniflareOptions({
       modules: true,
       script: "export default { fetch() { return new Response('request failure tests'); } };",
       compatibilityDate: "2026-09-22",
       bindings: {
-        ...configuration.vars,
+        ...variables,
         BETTER_AUTH_SECRET: "request-test-secret-with-at-least-32-characters",
         CAPABILITY_SECRET: "request-test-secret-with-at-least-32-characters",
         GITHUB_CLIENT_SECRET: "request-test-secret",

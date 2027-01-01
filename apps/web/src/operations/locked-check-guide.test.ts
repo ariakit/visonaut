@@ -7,9 +7,9 @@ import { context, reserve, TestDatabase } from "./test-fixtures.ts";
 const guide = readFileSync(new URL("./README.md", import.meta.url), "utf8");
 const section = guide.slice(guide.indexOf("## Locked check"), guide.indexOf("## Native database"));
 
-/** Each Wrangler command of the section, with the SQL of its --command text. */
+/** The SQL of each `cf d1 query` command of the section. */
 function guideSql() {
-  return [...section.matchAll(/--command "([^"]+)"/g)].map((match) =>
+  return [...section.matchAll(/ cf d1 query [\w-]+ --sql "([^"]+)"/g)].map((match) =>
     (match[1] ?? "").replaceAll("CHECK_ID", "1"),
   );
 }

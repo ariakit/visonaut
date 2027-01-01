@@ -1,11 +1,6 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "ignorePatterns": [
-    "docs/history/simplification-audit/**",
-    "**/dist/**",
-    "**/worker-configuration.d.ts",
-    "**/routeTree.gen.ts"
-  ],
+  "ignorePatterns": ["docs/history/simplification-audit/**", "**/dist/**", "**/routeTree.gen.ts"],
   "categories": { "correctness": "error" },
   "plugins": ["typescript", "react", "import"]
 }

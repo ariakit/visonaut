@@ -139,7 +139,7 @@ export async function runRoutes(chromium) {
         maxBuffer: 16 * 1024 * 1024,
       }),
     ),
-    buildFiles: files(resolve(sourceRoot, "apps/web/dist")),
+    buildFiles: files(resolve(sourceRoot, "apps/web/.cloudflare/output")),
     sourceFiles: files(resolve(sourceRoot, "apps/web/src"), /\.(ts|tsx|css)$/u),
     probeFiles: files(resolve(sourceRoot, "apps/web/tooling/review-scale"), /\.(mjs|jsx)$/u),
     environment: {

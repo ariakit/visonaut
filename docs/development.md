@@ -57,7 +57,7 @@ The command builds the app and serves the built Worker at `http://127.0.0.1:4184
 
 | Part          | What runs                                                                                                                                                                                                                                                |
 | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| D1 database   | A local database with the numbered migrations, applied with `wrangler d1 migrations apply DB --local --env local`.                                                                                                                                       |
+| D1 database   | A local database with the numbered migrations, applied with `cf d1 migrations apply --local`.                                                                                                                                                            |
 | R2 storage    | Local IMAGES and QUARANTINE buckets.                                                                                                                                                                                                                     |
 | Seed data     | One project, an accepted main baseline, and two pull requests that wait for review. The seed runs only when the database has no project.                                                                                                                 |
 | Session       | A signed Better Auth session of `local-maintainer`. Each start makes a new signing secret, and each visit of the local sign-in route stores the session again.                                                                                           |
@@ -65,7 +65,7 @@ The command builds the app and serves the built Worker at `http://127.0.0.1:4184
 | Queue         | A local OPERATIONS queue with a consumer, so a review decision is saved as in production. No cron trigger runs.                                                                                                                                          |
 | Other network | Each other request that the Worker sends gets status 502.                                                                                                                                                                                                |
 
-The data stays in `apps/web/.wrangler/state` between starts. Delete that folder to start again from the seed. The same folder holds the data of each other Wrangler command with `--local` in `apps/web`.
+The data stays in `apps/web/.cloudflare/state` between starts. Delete that folder to start again from the seed. The same folder holds the data of each other `cf` command with `--local` in `apps/web`. Nothing reads the older data in `apps/web/.wrangler/state`.
 
 `VISONAUT_LOCAL_PORT` selects another port. Use it when two checkouts run at the same time:
 
@@ -73,7 +73,7 @@ The data stays in `apps/web/.wrangler/state` between starts. Delete that folder 
 VISONAUT_LOCAL_PORT=4185 pnpm dev:local
 ```
 
-The command uses the Wrangler environment `local` of `apps/web/wrangler.jsonc`. That environment never deploys: it declares no route and no remote resource, and `pnpm test:release-guards` fails if it gets one. The local runner adds the R2 buckets, the queue, and the secret values only to the local runtime. It needs no cloud login. The Worker has no network access: the stub answers each request that it sends. The runner also turns off the requests that Wrangler and Miniflare send with no login (the update check, the usage events, and the request metadata).
+The command uses the mode `local` of `apps/web/cloudflare.config.ts`. A mode is the name that `--mode` gives to Vite and `cf`. This mode never builds or deploys: it declares no domain and no remote resource, and `pnpm test:release-guards` fails if it gets one. The local runner adds the R2 buckets, the queue, and the secret values only to the local runtime. It needs no cloud login. The Worker has no network access: the stub answers each request that it sends. The runner also turns off the requests that `cf` and Miniflare send with no login (the update check, the usage events, and the request metadata).
 
 The seed is in `apps/web/tooling/local-backend/seed.ts`. It writes each run in the form of a trusted local Submit: the capture pages and the page index of the run in R2, and D1 rows only for the captures that differ from the baseline. This is the data that the Queue, the review page, and a decision read. The seed does not write the upload records of the Submit route (the `ingest_` tables). Keep the seed in the form of production when the storage form of production changes.
 

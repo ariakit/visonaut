@@ -6,49 +6,45 @@ import { relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { build } from "vite";
-import { unstable_readConfig } from "wrangler";
+import { readWorker, textVariables } from "../worker-config.ts";
 
 const web = fileURLToPath(new URL("../../", import.meta.url));
 const repository = resolve(web, "../..");
-const config = resolve(web, "wrangler.jsonc");
-const server = resolve(web, "dist/server");
-// Wrangler keeps local D1 and R2 data here for the commands with `--local`.
-const state = resolve(web, ".wrangler/state");
+const output = resolve(web, ".cloudflare/output/v1/workers/default");
+const server = resolve(output, "bundle");
+// `cf` keeps local D1 and R2 data here for the commands with `--local`.
+const state = resolve(web, ".cloudflare/state");
 const maintainer = { id: 15, login: "local-maintainer" };
 
 if (!existsSync(resolve(server, "index.js"))) {
   throw new Error("The built Worker is missing. Run `pnpm dev:local`, which builds it first.");
 }
-const environment = unstable_readConfig({ config, env: "local" });
-const [database] = environment.d1_databases;
-if (!database?.database_id) throw new Error("The local environment has no D1 database.");
+const worker = readWorker("local");
+const variables = textVariables(worker);
+const databaseId = worker.env.DB.id;
 
-const origin = new URL(environment.vars.VISONAUT_ORIGIN);
+const origin = new URL(variables.VISONAUT_ORIGIN);
 const port = Number(process.env.VISONAUT_LOCAL_PORT || origin.port);
 if (!Number.isSafeInteger(port) || port < 1024 || port > 65535) {
   throw new Error("VISONAUT_LOCAL_PORT must be a port from 1024 to 65535.");
 }
 origin.port = String(port);
 
-const wrangler = resolve(
-  createRequire(import.meta.url).resolve("wrangler/package.json"),
-  "../bin/wrangler.js",
-);
+const cf = resolve(createRequire(import.meta.url).resolve("cf/package.json"), "../bin/cf");
 const migrations = spawnSync(
   process.execPath,
-  [wrangler, "d1", "migrations", "apply", "DB", "--local", "--env", "local", "--config", config],
+  [cf, "d1", "migrations", "apply", databaseId, "--local"],
   {
     cwd: web,
     stdio: ["ignore", "ignore", "inherit"],
-    // CI makes Wrangler apply the migrations with no question. The other
-    // variables stop the requests that Wrangler sends with no sign-in: the
+    // CI makes `cf` apply the migrations with no question. The other
+    // variables stop the requests that `cf` sends with no sign-in: the
     // request metadata of Miniflare, the update check, and the usage events.
     env: {
       ...process.env,
       CI: "true",
       CLOUDFLARE_CF_FETCH_ENABLED: "false",
-      WRANGLER_HIDE_BANNER: "true",
-      WRANGLER_SEND_METRICS: "false",
+      CF_SEND_TELEMETRY: "false",
     },
   },
 );
@@ -83,7 +79,9 @@ const secrets = {
   GITHUB_APP_PRIVATE_KEY: privateKey,
   GITHUB_WEBHOOK_SECRET: randomBytes(32).toString("hex"),
 };
-const missing = environment.secrets.required.filter((name) => !Object.hasOwn(secrets, name));
+const missing = Object.entries(worker.env)
+  .filter(([name, { type }]) => type === "secret" && !Object.hasOwn(secrets, name))
+  .map(([name]) => name);
 if (missing.length) throw new Error(`The local runner has no value for: ${missing.join(", ")}`);
 
 function workerModules(directory) {
@@ -115,7 +113,7 @@ export default {
 const queue = "visonaut-local-operations";
 const runtime = new Miniflare(
   convertV4MiniflareOptions({
-    name: environment.name,
+    name: worker.name,
     host: origin.hostname,
     port,
     // The first module is the entry of the Worker.
@@ -124,23 +122,23 @@ const runtime = new Miniflare(
       ...workerModules(server),
     ],
     modulesRoot: server,
-    compatibilityDate: environment.compatibility_date,
-    compatibilityFlags: environment.compatibility_flags,
+    compatibilityDate: worker.compatibilityDate,
+    compatibilityFlags: worker.compatibilityFlags,
     assets: {
-      directory: resolve(web, "dist/client"),
+      directory: resolve(output, "assets"),
       routerConfig: { has_user_worker: true },
     },
     resourcePersistencePath: resolve(state, "v3"),
     bindings: {
-      ...environment.vars,
+      ...variables,
       ...secrets,
       VISONAUT_ORIGIN: origin.origin,
     },
     // With no value here, Miniflare gets the request metadata from Cloudflare.
     cf: false,
-    // The environment declares only the database. These bindings exist only in
+    // The configuration declares only the database. These bindings exist only in
     // the local runtime, so that no deploy can create a bucket or a queue.
-    d1Databases: { [database.binding]: database.database_id },
+    d1Databases: { DB: databaseId },
     r2Buckets: { IMAGES: "visonaut-local-images", QUARANTINE: "visonaut-local-quarantine" },
     queueProducers: { OPERATIONS: queue },
     queueConsumers: { [queue]: { maxBatchSize: 1, maxBatchTimeout: 0 } },
@@ -148,34 +146,34 @@ const runtime = new Miniflare(
       // A sign-out in the app deletes the session, so each visit of the local
       // sign-in route stores it again.
       LOCAL_SESSION: async () => {
-        const d1 = await runtime.getD1Database(database.binding);
+        const d1 = await runtime.getD1Database("DB");
         await createSession(d1, maintainer, sessionToken);
         return new Response(sessionCookie(sessionToken, authSecret));
       },
     },
     // Each request that the Worker sends goes to the stub and not to the network.
     outboundService: createGitHubStub({
-      appId: environment.vars.GITHUB_APP_ID,
-      installationId: environment.vars.GITHUB_INSTALLATION_ID,
-      repository: environment.vars.VISONAUT_REPOSITORY,
+      appId: variables.GITHUB_APP_ID,
+      installationId: variables.GITHUB_INSTALLATION_ID,
+      repository: variables.VISONAUT_REPOSITORY,
       maintainer,
       // The bot of a commit status is the creator that the service expects.
-      statusCreatorId: Number(environment.vars.VISONAUT_STATUS_CREATOR_ID) || undefined,
+      statusCreatorId: Number(variables.VISONAUT_STATUS_CREATOR_ID) || undefined,
     }),
   }),
 );
 
 try {
   await runtime.ready;
-  const d1 = await runtime.getD1Database(database.binding);
+  const d1 = await runtime.getD1Database("DB");
   if (!(await d1.prepare("SELECT 1 FROM visonaut_projects LIMIT 1").first())) {
     await seed({
       database: d1,
       images: await runtime.getR2Bucket("IMAGES"),
       quarantine: await runtime.getR2Bucket("QUARANTINE"),
-      projectId: environment.vars.VISONAUT_PROJECT_ID,
-      repository: environment.vars.VISONAUT_REPOSITORY,
-      repositoryId: environment.vars.GITHUB_REPOSITORY_ID,
+      projectId: variables.VISONAUT_PROJECT_ID,
+      repository: variables.VISONAUT_REPOSITORY,
+      repositoryId: variables.GITHUB_REPOSITORY_ID,
       origin: origin.origin,
     });
     console.log("Seeded the local database.");

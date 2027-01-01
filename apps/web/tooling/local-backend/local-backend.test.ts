@@ -1,5 +1,4 @@
 import { generateKeyPairSync, randomBytes } from "node:crypto";
-import { fileURLToPath } from "node:url";
 import { validateImage } from "@visonaut/compare";
 import {
   GitHubUnavailableError,
@@ -12,7 +11,7 @@ import {
 import type { OperationsMessage } from "@visonaut/service";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { unstable_readConfig } from "wrangler";
+import { readWorker, textVariables } from "../worker-config.ts";
 import { applyTestMigrations } from "../../../../tooling/test-migrations.ts";
 import { handleApi } from "../../src/api/index.ts";
 import { integer, object, string } from "../../src/api/input.ts";
@@ -22,12 +21,9 @@ import { createGitHubStub } from "./github.ts";
 import { seed } from "./seed.ts";
 import { createSession, sessionCookie } from "./session.ts";
 
-// The same variables as the local runner: the `local` environment of the Worker configuration.
-const environment = unstable_readConfig({
-  config: fileURLToPath(new URL("../../wrangler.jsonc", import.meta.url)),
-  env: "local",
-});
-const variables = environment.vars;
+// The same variables as the local runner: the mode `local` of the Worker configuration.
+const worker = readWorker("local");
+const variables = textVariables(worker);
 const origin = String(variables.VISONAUT_ORIGIN);
 const maintainer = { id: 15, login: "local-maintainer" };
 const authSecret = randomBytes(32).toString("hex");
@@ -54,7 +50,7 @@ beforeAll(async () => {
     convertV4MiniflareOptions({
       modules: true,
       script: "export default { fetch() { return new Response('local backend tests'); } };",
-      compatibilityDate: environment.compatibility_date,
+      compatibilityDate: worker.compatibilityDate,
       bindings: {
         ...variables,
         BETTER_AUTH_SECRET: authSecret,

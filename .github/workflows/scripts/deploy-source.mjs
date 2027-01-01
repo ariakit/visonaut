@@ -20,8 +20,11 @@ assert.equal(
   "A newer main commit supersedes this deployment",
 );
 if (process.env.VISONAUT_RELEASE_SOURCE_ONLY !== "true") {
-  const configuration = JSON.parse(await readFile("apps/web/dist/server/wrangler.json", "utf8"));
-  assert.equal(configuration.name, "visonaut", "Web build targets the wrong Worker");
-  assert.equal(configuration.vars?.VISONAUT_ENVIRONMENT, "production");
-  assert.equal(configuration.vars?.VISONAUT_ALLOW_MAIN_DISPATCH, "false");
+  const output = "apps/web/.cloudflare/output/v1";
+  const { buildContext } = JSON.parse(await readFile(`${output}/config.json`, "utf8"));
+  assert.deepEqual(buildContext, { isPreview: false, mode: "live" });
+  const worker = JSON.parse(await readFile(`${output}/workers/default/worker.config.json`, "utf8"));
+  assert.equal(worker.name, "visonaut", "Web build targets the wrong Worker");
+  assert.equal(worker.env.VISONAUT_ENVIRONMENT?.value, "production");
+  assert.equal(worker.env.VISONAUT_ALLOW_MAIN_DISPATCH?.value, "false");
 }
